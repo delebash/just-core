@@ -348,7 +348,7 @@ function joinPath(a, b) {
 export function siblingCacheWithModels(dataDir) {
   const own = joinPath(dataDir, "ai-cache");
   try {
-    if (cacheRegistry.summarize(own).models.length) return "";
+    if (cacheRegistry.hasModels(own)) return "";
     const found = cacheRegistry.discover([own]).filter((o) => o.exists && o.models?.length);
     if (!found.length) return "";
     let best = found[0];

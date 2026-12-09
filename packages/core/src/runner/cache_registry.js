@@ -342,6 +342,21 @@ function hasFinishedFile(dir) {
   return false;
 }
 
+function* cachedModelRepos(root) {
+  const hf = join(root, "hf");
+  if (!isDir(hf)) return;
+  for (const name of readdirSync(hf)) {
+    if (!name.startsWith("models--")) continue;
+    const repo = join(hf, name);
+    if (isDir(repo) && hasFinishedFile(join(repo, "snapshots"))) yield name;
+  }
+}
+
+/** Startup only needs to know whether the cache has a finished model. */
+export function hasModels(root) {
+  return !cachedModelRepos(pyPath(root)).next().done;
+}
+
 /** os.walk's byte total: every non-directory entry's (followed) size; a symlinked folder is
  * listed but not descended, as os.walk(followlinks=False) does. */
 function walkBytes(dir) {
@@ -391,22 +406,14 @@ function walkBytes(dir) {
 export function summarize(root) {
   root = pyPath(root);
   let builds = [];
-  let models = [];
   const llamacpp = join(root, "llamacpp");
   if (isDir(llamacpp)) {
     builds = pySorted(
       readdirSync(llamacpp).filter((n) => n !== "logs" && isDir(join(llamacpp, n))),
     );
   }
-  const hf = join(root, "hf");
-  if (isDir(hf)) {
-    // The HF layout is `models--<owner>--<repo>`; render it back as `owner/repo`.
-    models = pySorted(
-      readdirSync(hf)
-        .filter((n) => n.startsWith("models--") && isDir(join(hf, n)) && hasFinishedFile(join(hf, n, "snapshots")))
-        .map((n) => n.replace("models--", "").replaceAll("--", "/")),
-    );
-  }
+  // The HF layout is `models--<owner>--<repo>`; render it back as `owner/repo`.
+  const models = pySorted(Array.from(cachedModelRepos(root), (name) => name.slice("models--".length).replaceAll("--", "/")));
   const exists = isDir(root);
   const total = exists ? walkBytes(root) : 0;
   return { root, exists, engineBuilds: builds, models, bytes: total };

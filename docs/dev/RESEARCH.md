@@ -2226,6 +2226,12 @@ review):
   no `cache_root` row, so a reset counts as never chosen; the running engine keeps its cache until
   the next start. — *code + live on JustVoice, 2026-10-06* (reset → restart → JustWrite's cache,
   saved, gemma 26B + 12B listed as downloaded).
+- When an install has no saved choice, startup checks its own cache only until it finds a
+  finished model. This check used to total the bytes of the entire cache on every such start.
+  The Windows Electron dev launch on JustWrite's regular data measured 7,318 ms for the old
+  check and 1 ms for the early exit, with model warm-up skipped. Quick Setup still requests the
+  full inventory on demand. Its live cache endpoint returned 30 models, 2 engine builds, and
+  617,680,472,116 bytes after the change. — *code + live, 2026-12-08*.
 - An app sharing a sibling's cache records that root in the registry too, so the in-use cache is
   named by the first OTHER install recorded against it (`cache_registry.product_of`, excluding this
   data dir) → `GET /v1/ai/engine-cache` `current.product` when shared. The setup offers the in-use
