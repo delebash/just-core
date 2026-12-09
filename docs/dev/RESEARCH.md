@@ -376,6 +376,11 @@ sheet `docs/plans/2026-10-07-kit-in-javascript.md`):
   rebuild (#31417). Step 0b: the model MiB is identical at b11960 and b12110 on JustWrite's five configs (26B
   4,998 · 4,968 · 13,573; 12B 6,269 · 6,390); the context MiB is 11–19 larger at b12110 (#31073, the KV rotation
   constants on the GPU, most likely).
+- **llama.cpp b12977 (v1.1.1)** (2026-12-08). The latest stable release's `nightly-tag.txt` names b12977.
+  All nine seeded archive URLs and SHA-256 digests matched GitHub, including the renamed Windows CUDA 13.5 pair.
+  A fresh SQLite seed wrote b12977 and all eight platform rows. The Windows CUDA 12.4 binary accepted all four kit
+  launcher argument sets. With the same 32,768-token fit settings on the RTX 2070 SUPER, GPU model memory matched
+  b11960 for Gemma 4 26B MoE (4,998 MiB at 31 GPU layers and 21 CPU MoE layers) and 12B dense (6,269 MiB at 48 GPU layers).
 - **The SDK majors of 2026-11** (*read*, each maker's own notes, 2026-11-07): `@anthropic-ai/sdk` 1.0 sends API
   version 2026-10-21, where `temperature`/`top_p`/`top_k` are a 400 on every model and the key goes as
   `Authorization: Bearer` (platform.claude.com/docs/en/api/migration-2026-10-21); `@google/genai` 3.0 moves the Gemini

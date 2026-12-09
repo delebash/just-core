@@ -24,6 +24,8 @@ import { model } from "../platform/models.js";
 import { RunnerConfig } from "./schema.js";
 
 // EXACT llama.cpp release tag (never "latest" — reproducible spawns).
+// b12110 → b12977 (2026-12-08). The stable v1.1.1's nightly-tag.txt names b12977. The seed
+// uses the archive names and SHA-256 digests from that build's GitHub release.
 // b11960 → b12110 (2026-11-07; the family release: every pinned engine at its latest — b12110 is the stable v0.9.0's
 // build). Checked before the move (docs/plans/2026-11-07-family-release.md; the watch doc's review log): all 150 commit
 // titles b11961–b12110 read; no flag, models.ini key, request field, router route or placement rule the kit uses changed
@@ -49,9 +51,9 @@ import { RunnerConfig } from "./schema.js";
 // Seeding is insert-if-missing, so an EXISTING DB keeps its old `pinned_build` row — bump it
 // in the UI (Settings → AI → engine Binaries panel); this constant fixes fresh installs and
 // the panel's "reset to defaults". The Update button compares the stable channel's build
-// with the build ON DISK (`update_check`) and also offers this tested pin; stable (v0.9.0) names b12110, this pin.
+// with the build ON DISK (`update_check`) and also offers the seeded pin.
 // (history: runner/config.py)
-export const DEFAULT_PINNED_BUILD = "b12110";
+export const DEFAULT_PINNED_BUILD = "b12977";
 
 // Reserve this much VRAM headroom when computing the GPU layer split.
 export const DEFAULT_SAFETY_MARGIN_MB = 1024;
@@ -193,15 +195,14 @@ export const MAX_DOWNLOAD_CONCURRENT = 10;
 // api.github.com/repos/ggml-org/llama.cpp/releases/tags/<build>) — do NOT hand-edit a name
 // from memory. UPSTREAM RENAMES THESE: substituting the tag into a stored name is NOT enough
 // (Windows AMD went hip-radeon → rocm-7.14 → rocm-10.0, Linux AMD rocm-7.2 → absent for ~180
-// builds → rocm-10.0, Windows CUDA 13 → 13.4 after b10964), so the UPDATE flow resolves names
+// builds → rocm-10.0, Windows CUDA 13 → 13.4 after b10964 → 13.5 at this pin), so the UPDATE flow resolves names
 // from the target release's own asset list (`binary.resolveReleaseAssets`); these literals
 // only seed a FRESH database. The Windows cudart-* companion is tied to its asset's CUDA
 // version; on Linux, from b10969, it is build-tagged.
 //
 // The rows keep Python's snake_case keys: they are seed DATA mapped onto `runner_binary`
 // columns (seed + the reset-to-defaults path read `b.asset_url`, `b.server_exe`, …). `sha256` / `runtime_sha256`: GitHub's
-// digest of each archive (GET …/releases/tags/b12110, 2026-11-07) — a download is checked against it (binary.js). The two
-// Windows cudart zips are byte-identical to b11239's and b11960's.
+// digest of each archive (GET …/releases/tags/b12977, 2026-12-08) — a download is checked against it (binary.js).
 const REL = `https://github.com/ggml-org/llama.cpp/releases/download/${DEFAULT_PINNED_BUILD}`;
 export const DEFAULT_BINARIES = [
   {
@@ -209,7 +210,7 @@ export const DEFAULT_BINARIES = [
     gpu: "cuda12",
     source: "github",
     asset_url: `${REL}/llama-${DEFAULT_PINNED_BUILD}-bin-win-cuda-12.4-x64.zip`,
-    sha256: "1ce755bc3a061889234048f88e33328e17971eaad73c4666cfeb26026b317fee",
+    sha256: "0a95aeee1a1289fb88b982f40885d9a404a5d924d127c8f8b75e6242a24a9591",
     runtime_url: `${REL}/cudart-llama-bin-win-cuda-12.4-x64.zip`,
     runtime_sha256: "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6",
     server_exe: "llama-server.exe",
@@ -218,10 +219,10 @@ export const DEFAULT_BINARIES = [
     platform: "windows",
     gpu: "cuda13",
     source: "github",
-    asset_url: `${REL}/llama-${DEFAULT_PINNED_BUILD}-bin-win-cuda-13.4-x64.zip`,
-    sha256: "dc910a969190b5d42e189afd73117f6bbdd8dd8ed6586342c5e0b82cab62c673",
-    runtime_url: `${REL}/cudart-llama-bin-win-cuda-13.4-x64.zip`,
-    runtime_sha256: "738f8c251ac22b70c3ae6f83a10cf222725df0395246a2cf58f32bdb85fbe668",
+    asset_url: `${REL}/llama-${DEFAULT_PINNED_BUILD}-bin-win-cuda-13.5-x64.zip`,
+    sha256: "9498ee96fc0f1864422d0d9cc82edb0d5e604e3dc1b4dc80560d356a5d623a6e",
+    runtime_url: `${REL}/cudart-llama-bin-win-cuda-13.5-x64.zip`,
+    runtime_sha256: "c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba",
     server_exe: "llama-server.exe",
   },
   // Windows AMD has been renamed TWICE upstream: win-hip-radeon (≤ b10398) → win-rocm-7.14 →
@@ -231,7 +232,7 @@ export const DEFAULT_BINARIES = [
     gpu: "rocm",
     source: "github",
     asset_url: `${REL}/llama-${DEFAULT_PINNED_BUILD}-bin-win-rocm-10.0-x64.zip`,
-    sha256: "097f408356dbaaa318c1b4be75f5d524bdab01541203adf16bf6e486b75deae4",
+    sha256: "b9db5b399f73743623151d88bd246588b733423e8fedc1566228ba08a78d3d9e",
     server_exe: "llama-server.exe",
   },
   {
@@ -239,7 +240,7 @@ export const DEFAULT_BINARIES = [
     gpu: "vulkan",
     source: "github",
     asset_url: `${REL}/llama-${DEFAULT_PINNED_BUILD}-bin-win-vulkan-x64.zip`,
-    sha256: "9732a5e48887ca54d0bfe4af4324dc85fd56cd8cda19b52df3542fa6ebe6874f",
+    sha256: "7eb25d19b6279242eadcd6bca45a1ffb2660b7de7fe074014ae6e2dc739c511f",
     server_exe: "llama-server.exe",
   },
   // The cpu rows are RETIRED (user, 2026-07-07: "deleet" — a CPU-only machine can't run
@@ -251,7 +252,7 @@ export const DEFAULT_BINARIES = [
     gpu: "metal",
     source: "github",
     asset_url: `${REL}/llama-${DEFAULT_PINNED_BUILD}-bin-macos-arm64.tar.gz`,
-    sha256: "4f5b8de12e0b9516658ca6a5764c6ffb3d7c659c3dd538556b1413c7b4050662",
+    sha256: "3eca6041c3a4e1a42c56136c34b88c55f5dc52028b8947f3e688548de1d7b1c9",
     server_exe: "llama-server",
   },
   // Linux AMD: rocm-7.2 (≤ b10397) → NO asset for b10398-b10581 → rocm-7.14 → rocm-10.0
@@ -261,7 +262,7 @@ export const DEFAULT_BINARIES = [
     gpu: "rocm",
     source: "github",
     asset_url: `${REL}/llama-${DEFAULT_PINNED_BUILD}-bin-ubuntu-rocm-10.0-x64.tar.gz`,
-    sha256: "664b5c218ec9a38d1e7b543bae7407dc62a4051ba09ddc51bd29f68ee77da674",
+    sha256: "5ceb725790715a57e3dce0f4098bb46e8794fcc7cebb1d8af828d033d6a5f911",
     server_exe: "llama-server",
   },
   {
@@ -269,10 +270,10 @@ export const DEFAULT_BINARIES = [
     gpu: "vulkan",
     source: "github",
     asset_url: `${REL}/llama-${DEFAULT_PINNED_BUILD}-bin-ubuntu-vulkan-x64.tar.gz`,
-    sha256: "a5d741940956ec62e8783aee7e5a4c7c761af867d6f027c3277a51e1a3ac59b0",
+    sha256: "0c594d3959fc30b3bec61f7a6a488552bc78d97f3793ebd9e96400a4c168381a",
     server_exe: "llama-server",
   },
-  // Linux CUDA: docker-only upstream, and NO pin-faithful image exists — per-build image
+  // The Linux CUDA Docker row has no pin-faithful image — per-build image
   // tags were discontinued, leaving rolling tags that track master. The row stays as the
   // FUTURE seam (never auto-selected — see binary.selectBinary); until a digest is captured
   // at a pin bump, Linux+NVIDIA selects the pinned vulkan archive.
