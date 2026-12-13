@@ -110,10 +110,11 @@ function findExecutable(dir = out, platform = process.platform) {
   }
   // Linux: the executable the launcher's shell script runs — `$here/<its own name without "-server">` — when the build
   // has it; otherwise the one executable file that isn't Chromium's helpers, a library or a script (the launcher)
-  const own = path.join(at, launcherName.replace(/-server$/, ""));
-  if (existsSync(own) && statSync(own).isFile()) return own;
-  const helpers = new Set(["chrome-sandbox", "chrome_crashpad_handler"]);
   const isScript = (f) => readFileSync(path.join(at, f)).subarray(0, 2).toString() === "#!";
+  const ownName = launcherName.replace(/-server$/, "");
+  const own = path.join(at, ownName);
+  if (existsSync(own) && statSync(own).isFile() && !isScript(ownName)) return own;
+  const helpers = new Set(["chrome-sandbox", "chrome_crashpad_handler"]);
   const exe = readdirSync(at).find((f) => !helpers.has(f) && !f.includes(".") && statSync(path.join(at, f)).isFile() && statSync(path.join(at, f)).mode & 0o111 && !isScript(f));
   if (!exe) throw new Error(`no executable in ${at}`);
   return path.join(at, exe);
