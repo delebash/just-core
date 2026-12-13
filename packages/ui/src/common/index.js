@@ -61,6 +61,7 @@ export { tooltipDirective } from "./services/tooltip.js";
 export { default as HelpDrawer } from "./components/HelpDrawer.vue";
 export { default as HelpTrigger } from "./components/HelpTrigger.vue";
 export { configureHelp, openHelp, closeHelp, toggleHelp, helpState, helpConfig } from "./services/help.js";
+export { default as HelpNavItem } from "./components/HelpNavItem.vue";
 export { makeDocsHelpAdapter } from "./services/helpDocs.js";
 export { renderHelpMarkdown, slugifyHeading } from "./services/helpMarkdown.js";
 export { renderAiMarkdown } from "./services/aiMarkdown.js";

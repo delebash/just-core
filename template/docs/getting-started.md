@@ -80,5 +80,5 @@ downloaded engines' settings).
 ## Getting around
 
 The sidebar has **Home**, **Notes**, **AI Settings**, **App Settings** and **AI tasks**, which
-opens the panel of running and recent AI work. The **?** beside a page's title opens its help
-page.
+opens the panel of running and recent AI work. **Help** in the sidebar opens this guide.
+The **?** beside a page's title opens help for that page.

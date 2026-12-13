@@ -83,7 +83,7 @@ function arg(name, hasValue = false) {
   return hasValue ? process.argv[i + 1] : true;
 }
 const FROM = arg("--from", true);
-const TAG = arg("--tag", true);
+const TAG = arg("--tag", true) || process.env.JUST_SITE_DOCS_TAG;
 const SILENT_IF_MISSING = arg("--silent-if-missing");
 
 if (FROM !== "local" && FROM !== "release") {
@@ -195,7 +195,9 @@ async function fromRelease() {
   let tag = TAG;
   if (!tag) {
     console.log(`sync-docs: the latest release of ${APP_REPO}…`);
-    const res = await fetch(`https://api.github.com/repos/${APP_REPO}/releases/latest`, { headers: { Accept: "application/vnd.github+json" } });
+    const headers = { Accept: "application/vnd.github+json" };
+    if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+    const res = await fetch(`https://api.github.com/repos/${APP_REPO}/releases/latest`, { headers });
     if (!res.ok) {
       if (res.status === 404 && site.untilFirstRelease === "main") {
         // the app has no release yet, and this site opted in: the docs on its main branch until the first one

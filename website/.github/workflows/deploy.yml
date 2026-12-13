@@ -15,6 +15,10 @@ on:
         required: false
         type: boolean
         default: true
+      docs_tag:
+        description: "App release tag for the published documentation. Leave empty for the latest release."
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -43,6 +47,9 @@ jobs:
 
       # prebuild: scripts/sync-docs.js --from release — the docs of the app's latest release
       - name: Build site
+        env:
+          JUST_SITE_DOCS_TAG: ${{ inputs.docs_tag }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: npm run build
 
       - name: Setup Pages

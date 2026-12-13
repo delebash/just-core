@@ -41,6 +41,7 @@ if (tryGh(["auth", "status"]) === null) fail("the gh CLI isn't signed in — run
 
 // which docs go live: the app's latest release, its docs.tar.gz or (a release made before it) the tag's source
 const release = tryGh(["release", "view", "-R", site.appRepo, "--json", "tagName,assets"]);
+const selectedRelease = release ? JSON.parse(release) : null;
 let what;
 if (release === null) {
   what =
@@ -48,7 +49,7 @@ if (release === null) {
       ? `the docs on ${site.appRepo}'s main branch — it has no release yet (justSite.untilFirstRelease)`
       : `no release of ${site.appRepo} yet — the site goes live with no docs pages`;
 } else {
-  const { tagName, assets } = JSON.parse(release);
+  const { tagName, assets } = selectedRelease;
   const attached = assets.some((a) => a.name === "docs.tar.gz");
   what = `${site.appRepo} ${tagName}'s docs (${attached ? "its docs.tar.gz" : "from the tag's source — the release has no docs.tar.gz"})`;
 }
@@ -66,6 +67,7 @@ try {
   // no --ref: gh runs the workflow on the site repo's default branch (JustWrite's site is on master — a fixed "main"
   // was refused, "No ref found for: main", at v2.1.0's deploy, 2026-11-08)
   const args = ["workflow", "run", "deploy.yml", "-R", site.siteRepo, ...(dryRun ? ["-f", "publish=false"] : [])];
+  if (selectedRelease?.tagName) args.push("-f", `docs_tag=${selectedRelease.tagName}`);
   execFileSync("gh", args, { cwd: ROOT, stdio: ["ignore", "inherit", "inherit"] });
 } catch {
   fail(`\`gh workflow run deploy.yml -R ${site.siteRepo}\` failed — is .github/workflows/deploy.yml on its default branch?`);
