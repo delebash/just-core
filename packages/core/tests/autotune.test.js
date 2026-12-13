@@ -573,6 +573,20 @@ test("budget_stops_scheduling_and_keeps_best_so_far", async () => {
   // baseline + n-cpu-moe 23 only — 19/17 (faster in the script) were never tried
   expect(st.trials.map((t) => t.label)).toEqual(["baseline", "n-cpu-moe 23"]);
   expect(st.best.switches.n_cpu_moe).toBe("23");
+  expect(st.compared).toBe(true);
+});
+
+test("a baseline-only pass reports a measurement without claiming a comparison", async () => {
+  const clock = { t: 0.0 };
+  const svc = new FakeService({ tpsByNcmoe: { 21: 30.0 } });
+  const measure = svc.measure.bind(svc);
+  svc.measure = (options) => {
+    clock.t += 6;
+    return measure(options);
+  };
+  const st = await runToEnd(clockedTuner(svc, clock), "m", BASE, { budgetSeconds: 5 });
+  expect(st).toMatchObject({ status: "done", best: { label: "baseline" }, compared: false, saved: false });
+  expect(st.detail).toBe("time budget reached — baseline measured");
 });
 
 test("budget_aborts_an_inflight_load_and_restores", async () => {

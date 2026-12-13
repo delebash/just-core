@@ -71,7 +71,7 @@ async function loadKnobCatalog() {
 const tuneRows = ref([]); // KnobGrid rows [{ name, value }] — the SET switches
 const tunePhase = ref(""); // "" | loading | measuring | done | error
 const tuneDetail = ref(""); // live load detail
-const tuneResult = ref(null); // { tokensPerSec, completionTokens, ms, vramTotalMb, ramTotalMb }
+const tuneResult = ref(null);
 const tuneErr = ref("");
 const tuneBusy = computed(() => tunePhase.value === "loading" || tunePhase.value === "measuring");
 
@@ -581,16 +581,29 @@ onBeforeUnmount(stopAutoPoll);
           {{ trial.label }}: {{ trial.ok ? fmtTps(trial.tokensPerSec) : "✗" }}
         </span>
         <span v-if="autoState?.status === 'done' && autoState?.best" class="lu-tune-trial lu-tune-trial-win">
-          {{ t('kit.tuneModal.auto.winner') }}
+          {{ t(autoState.compared === false ? 'kit.tuneModal.auto.oneMeasured' : 'kit.tuneModal.auto.winner') }}
         </span>
       </div>
 
       <div v-if="tuneResult" class="lu-tune-result">
         <div class="lu-tune-tps"><b>{{ fmtTps(tuneResult.tokensPerSec) }}</b></div>
         <div class="lu-tune-meta">
-          {{ fmtTokens({ outputTokens: tuneResult.completionTokens }) }} · {{ fmtSeconds(tuneResult.ms) }}<template
-            v-if="tuneResult.vramTotalMb"> · {{ t('kit.tuneModal.result.vram', { gb: gb(tuneResult.vramTotalMb) }) }}</template><template
-            v-if="tuneResult.ramTotalMb"> · {{ t('kit.tuneModal.result.ram', { gb: gb(tuneResult.ramTotalMb) }) }}</template>
+          <template v-if="tuneResult.completionTokens != null">
+            {{ fmtTokens({ outputTokens: tuneResult.completionTokens }) }}
+          </template>
+          <template v-if="tuneResult.decodeMs != null">
+            · {{ t('kit.tuneModal.result.decodeTime', { time: fmtSeconds(tuneResult.decodeMs) }) }}
+          </template>
+          <template v-else-if="tuneResult.ms != null">· {{ fmtSeconds(tuneResult.ms) }}</template>
+          <template v-if="tuneResult.warmupMs">
+            · {{ t('kit.tuneModal.result.warmupTime', { time: fmtSeconds(tuneResult.warmupMs) }) }}
+          </template>
+          <template v-if="tuneResult.vramTotalMb">
+            {{ tuneResult.completionTokens != null ? ' · ' : '' }}{{ t('kit.tuneModal.result.vram', { gb: gb(tuneResult.vramTotalMb) }) }}
+          </template>
+          <template v-if="tuneResult.ramTotalMb">
+            · {{ t('kit.tuneModal.result.ram', { gb: gb(tuneResult.ramTotalMb) }) }}
+          </template>
         </div>
         <div v-if="!tuneResult.vramTotalMb" class="lu-muted lu-tune-cpu">{{ t('kit.tuneModal.result.cpu') }}</div>
         <!-- Apply keeps this config for THIS machine; this keeps it as the shared

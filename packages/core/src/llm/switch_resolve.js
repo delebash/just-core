@@ -64,20 +64,10 @@ export function tuneRowApplies(rowBackend, active = null) {
   return row === act;
 }
 
-/** {flag_name: flag_value} of one switch preset (Python's query has no ORDER BY — so none
- * here: SQLite answers the same way for both). */
-function presetSwitches(h, presetId) {
-  const out = {};
-  for (const r of h.all("select * from preset_switches where preset_id = ?", [presetId], "preset_switches")) {
-    out[r.flag_name] = r.flag_value;
-  }
-  return out;
-}
-
 /**
  * The merged model-level switch object for `modelId` PLUS the provenance map (flag_name →
- * the layer that last wrote it: base|type|mtp|class|tune) — `[merged, origins]`. Empty
- * when nothing is configured.
+ * the layer that last wrote it: base|type|mtp|class|tune) and the flags still supplied by
+ * factory presets — `[merged, origins, factoryFlags]`. Empty when nothing is configured.
  */
 export function resolveModelSwitchesWithOrigins(modelId, hwKey = "", classKey = "") {
   const h = db.session();
@@ -93,12 +83,15 @@ export function resolveModelSwitchesWithOrigins(modelId, hwKey = "", classKey = 
 
   const merged = {};
   const origins = {};
+  const factoryFlags = new Set();
 
   const apply = (appliesTo, origin) => {
     for (const p of byApplies.get(appliesTo) || []) {
-      for (const [k, v] of Object.entries(presetSwitches(h, p.id))) {
-        merged[k] = v;
-        origins[k] = origin;
+      for (const r of h.all("select * from preset_switches where preset_id = ?", [p.id], "preset_switches")) {
+        merged[r.flag_name] = r.flag_value;
+        origins[r.flag_name] = origin;
+        if (p.built_in && r.built_in) factoryFlags.add(r.flag_name);
+        else factoryFlags.delete(r.flag_name);
       }
     }
   };
@@ -119,6 +112,7 @@ export function resolveModelSwitchesWithOrigins(modelId, hwKey = "", classKey = 
     )) {
       merged[r.flag_name] = r.flag_value;
       origins[r.flag_name] = "class";
+      factoryFlags.delete(r.flag_name);
     }
   }
   if (hwKey) {
@@ -136,9 +130,10 @@ export function resolveModelSwitchesWithOrigins(modelId, hwKey = "", classKey = 
       if (!tuneRowApplies(r.backend ?? "", act)) continue;
       merged[r.flag_name] = r.flag_value;
       origins[r.flag_name] = "tune";
+      factoryFlags.delete(r.flag_name);
     }
   }
-  return [merged, origins];
+  return [merged, origins, factoryFlags];
 }
 
 /** The merged model-level switch object for `modelId` (and optionally the detected machine

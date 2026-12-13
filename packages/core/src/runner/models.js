@@ -178,7 +178,10 @@ async function shaAndTree(repo, revision) {
  */
 export async function selectFiles(repo, quant, mmproj = null, revision = "main") {
   const [commitSha, entries] = await shaAndTree(repo, revision);
-  const selected = entries.filter((e) => e.path.toLowerCase().endsWith(".gguf") && self._quantMatches(quant, e.path));
+  const exactFile = quant.toLowerCase().endsWith(".gguf");
+  const selected = entries.filter((e) =>
+    e.path.toLowerCase().endsWith(".gguf") && (exactFile || !isDflashDraftFile(e.path)) && self._quantMatches(quant, e.path),
+  );
   if (mmproj) {
     const mp = mmproj.toLowerCase();
     for (const e of entries) {
@@ -219,12 +222,11 @@ export function hfDownloadHeaders() {
 export const _QUANT_RE = /(?<![A-Za-z0-9])(?:UD-)?(?:[IP]?Q\d[A-Za-z0-9_]*|BF16|F16|F32)/;
 
 /** True when `quant` occurs in `path` as a WHOLE quant token (case-insensitive).
- * Boundary-aware (`[a-z0-9_]` neither side) so quant "Q2_0" matches `…-Q2_0.gguf` but NOT
- * `…-PQ2_0.gguf` (a different quant) nor `…-Q2_0_g64.gguf` (a longer one). The ONE
- * quant-match rule shared by `selectFiles` and `cachedGgufPath`. */
+ * The filename boundaries also protect the UD- prefix, so Q4_K_XL and UD-Q4_K_XL
+ * resolve to their own files. Shared by remote selection and local cache lookups. */
 export function _quantMatches(quant, path) {
   const q = reEscape(quant.toLowerCase());
-  return new RegExp(`(?<![a-z0-9_])${q}(?![a-z0-9_])`).test(path.toLowerCase());
+  return new RegExp(`(?<![a-z0-9_])(?<!(?<![a-z0-9_])ud-)${q}(?![a-z0-9_])`).test(path.toLowerCase());
 }
 
 /**
@@ -266,6 +268,16 @@ export function _unsupportedArchInName(path) {
   return ENGINE_UNSUPPORTED_ARCHS.find((a) => low.includes(a)) ?? "";
 }
 
+/** DFlash publishers sometimes put their drafts under MTP/, but they need their own spec mode. */
+export function isDflashDraftFile(path) {
+  return /(?:^|[/_.-])dflash\d*(?=$|[/_.-])/i.test(path || "");
+}
+
+/** Match load history to the catalog's source even when the row keeps its id after a quant edit. */
+export function modelArtifact({ hfRepo, quant }) {
+  return hfRepo && quant ? `${hfRepo.toLowerCase()}:${quant.toUpperCase()}` : "";
+}
+
 /**
  * PURE classification of an HF tree listing for the Add/Edit form (Plan B D9): the quant
  * dropdown + MTP-draft detection, one `_tree` call parsed two ways.
@@ -287,7 +299,7 @@ export function classifyGgufEntries(entries) {
   for (const e of entries) {
     const path = e.path ?? "";
     const low = path.toLowerCase();
-    if (!low.endsWith(".gguf") || low.includes("mmproj")) continue;
+    if (!low.endsWith(".gguf") || low.includes("mmproj") || isDflashDraftFile(path)) continue;
     const size = _entrySize(e);
     const sizeMb = size ? Math.trunc(size / (1024 * 1024)) : 0;
     // Search the WHOLE path (not just the basename): split models often carry the quant in

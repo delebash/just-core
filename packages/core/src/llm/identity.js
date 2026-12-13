@@ -16,7 +16,6 @@
 // The remote fetchers are called through their module namespaces (`ggufRemote.…`,
 // `runnerModels.…`) so a test can spy them, as the Python tests monkeypatched them.
 
-import { statSync } from "node:fs";
 import { floorDiv, pyFloatParse, pyInt, pyRound, pyStr, truthy } from "../platform/py.js";
 import { pyFormatG } from "../platform/pyjson.js";
 import {
@@ -278,11 +277,11 @@ export async function detectAndStoreModelType(
       fields.samplers = {}; // the sampler fallback is advisory only
     }
   }
-  // The quant-specific file size (#141): from the local file when it exists — best-effort
-  // (an injected fake path in tests simply yields null).
+  // The quant-specific download size (#141) includes every GGUF shard, like the
+  // pre-download inspect and the runner's memory estimate.
   let sizeBytes;
   try {
-    sizeBytes = statSync(String(ggufPath)).size;
+    sizeBytes = gguf.ggufTotalBytes(String(ggufPath));
   } catch {
     sizeBytes = null;
   }

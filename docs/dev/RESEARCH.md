@@ -69,6 +69,103 @@ Subjects: [1 · Memory: the arbiter and the probes](#1--memory-the-arbiter-and-t
 [debate ledger](../plans/2026-08-09-fit-redesign-debate.md).
 What a speech model costs, measured, is in JustVoice's register §2.
 
+- **Automatic placement uses the engine's default memory mapping.** JustWrite refused Qwen4
+  35B A3B UD-Q4_K_M before spawn on the 32 GiB RAM / 8 GiB VRAM Windows box. The factory
+  MoE `no_mmap` requested a 29.3 GiB RAM copy plus margin with about 21 GiB free. Untuned
+  automatic loads now leave factory RAM-copy and locking flags out of the launch. User-edited
+  memory settings, explicit placement, and saved tunes retain their launch flags. A scratch
+  copy of the same catalog and cached shards loaded under b12977 at 32,768 tokens.
+  — *measured through JustWrite, 2026-12-10* · `runner/lifecycle.js`, `llm/switch_resolve.js`.
+
+- **A confirmed local load can correct a rejected fit estimate.** The load footprint records
+  the repo and quant along with the existing machine and backend. The real machine view shows
+  Fits while that model is loaded and keeps the tested-load history after unloading. An alternate
+  VRAM query still estimates fit. DFlash drafts stored under `MTP/` caused b12977 to reject
+  Qwen4's draft context after it got past RAM admission. The MTP catalog picker excludes DFlash
+  and Qwen4 uses the head in its own GGUF when an older row points at a DFlash file.
+  Downloaded metadata sums both GGUF shards. The old recognizer recorded only the 23.7 GB
+  first shard of the 35.2 GB model and incorrectly lowered the catalog RAM estimate.
+  — *measured through JustWrite, 2026-12-10* · `runner/api.js`, `runner/lifecycle.js`, `runner/models.js`.
+
+- **Qwen4 tuning, 2026-12-10–11.** The original **Load model** fix was verified
+  in a scratch JustWrite with the real UD-Q4_K_M shards and b12977 on an RTX 2070 SUPER.
+  The later screenshot exposed a separate path. **Load & measure** replayed the raw
+  `no_mmap` and `mlock` presets and pinned estimated placement from the editable grid.
+  Live JustWrite log entries at 13:50 show the regular load using memory mapping and
+  the tuning load being refused at 17.8 GiB free before spawn. Auto-tune also read the raw
+  presets when building its trial baseline.
+  The working tree now shares the automatic memory predicate in `runner/lifecycle.js`.
+  `llm/install.js` feeds effective defaults to the resolver and auto-tune, including
+  explicit false memory flags so later trials can pin placement and save the mode they
+  measured. `llm/model_catalog_api.js` preserves automatic placement when it fills the
+  initial tuning grid. Existing custom memory modes and applied tunes retain their flags.
+  On December 11, **Tune & measure → Load & measure** completed in the browser with
+  both memory flags false and automatic placement. The model generated 128 tokens
+  with a 32,768-token context. The catalog reported **Fits** and **Loaded**. The old
+  timer averaged 1.3 tokens/s over the first request. A 150-second Auto-tune run
+  reported 2.0 tokens/s using the same wall-time calculation and reached its time
+  limit after measuring the baseline. An explicit **No mmap** load still hit the
+  RAM check before spawn.
+  Both runs used b12977 and the cached shards from `data/qwen-ram-probe-eqOYtB`, with
+  separate SQLite snapshots and `JUST_AI_HOME` pointing at each scratch root.
+  JustWrite’s renderer, server, documentation and smoke checks passed, as did all 204
+  focused shared-runner tests and the four dependent apps’ SPA builds and unit tests.
+  The JustWrite server tests and smoke used a test-only account fixture because Windows
+  `os.userInfo()` returned `ENOMEM` in the sandbox. The unmodified full shared-core test
+  run had seven failures in Windows process and account checks. The family guard could
+  not read JustWrite’s `.pytest_cache` in the sandbox.
+
+- **Qwen4 warm decode, 2026-12-11.** A cold request spent about 116 seconds
+  prompting and generating the first eight tokens. The following request decoded
+  192 tokens in 11.6 seconds. **Load & measure** and **Auto-tune** now warm the model
+  with an eight-token completion and calculate throughput from llama.cpp’s
+  `predicted_n` and `predicted_ms`. The dialog shows warm-up duration separately.
+  Auto-tune identifies a baseline-only run as a measurement.
+  A 540-second dry run on the same RTX 2070 SUPER and b12977 measured **16.5 tokens/s**
+  for the automatic baseline, **19.7 tokens/s** with `batch_size=512` and
+  `ubatch_size=512`, and **22.6 tokens/s** with those batch sizes plus `n_cpu_moe=38`.
+  All three used a 32,768-token context and built-in MTP with `spec_n_max=2`.
+  The sweep reached its budget with three successful trials.
+
+- **Qwen4 Studio settings comparison, 2026-12-11.** Two temporary servers used
+  the same Studio-cached UD-Q4_K_M shards and BF16 vision projector. Both ran on
+  the RTX 2070 SUPER with automatic fit, one 74,752-token slot, batch 2048 and
+  microbatch 512, q8_0 KV, flash attention on, and speculative decoding off.
+  After an eight-token warm-up, each processed the same 2,184-token prompt with
+  prompt caching disabled and generated 881 tokens with fixed sampling.
+  JustWrite’s CUDA build 12977 (1579b0254) measured **29.8 tokens/s** and **7.43 s**
+  to first token. Studio’s CUDA build 13146 (963971fd8, compiled by Unsloth) measured
+  **30.9 tokens/s** and **7.51 s** to first token. The screenshot’s Studio run
+  reported 29.7 tokens/s for 881 tokens and 43.13 s to first token on its own prompt.
+  Studio’s build required its bundled CUDA 13 runtime libraries on the temporary
+  process PATH. Both measured runs used CUDA. Startup observations were sensitive
+  to run order and filesystem cache state.
+
+- **Qwen4 profile replay, 2026-12-11.** A matched comparison on b12977 used
+  the same GGUF, RTX 2070 SUPER, 2,184-token prompt, sampling, 881-token output,
+  and eight-token warm-up for each profile. The winning profile from the earlier
+  nine-minute diagnostic sweep used four slots, 32,768 context, batch and
+  microbatch 512, n_cpu_moe 38, and built-in MTP with two draft tokens. It measured
+  **27.1 and 35.1 tokens/s** in two repeats within the same loaded process, with
+  draft acceptance near 50% in each. The Studio profile used one slot, 74,752
+  context, batch 2048, microbatch 512, automatic fit, and MTP off. It measured
+  **32.7 and 33.7 tokens/s**. The two profiles traded the lead across the repeats.
+  The earlier 22.6 and 29.8 figures came from different benchmarks.
+
+- **Qwen4 full Auto-tune sweep, 2026-12-11.** The standard button completed all
+  nine trials in about 26 minutes in a scratch JustWrite on the RTX 2070 SUPER.
+  It used UD-Q4_K_M, b12977, four slots, a 32,768-token context, and the same
+  192-token warm-decode benchmark for each trial. The current launch measured
+  **29.8 tokens/s**. With batch and microbatch both 512 and automatic placement,
+  MTP off measured **32.0 tokens/s**, two draft tokens **29.9**, and three
+  **16.9**. These were single trials using engine fit for each launch. With two
+  draft tokens and explicit `n_cpu_moe`, the results were **31.2** at 38, **18.4**
+  at 40, **31.0** at 36, **31.6** at 34, and **18.2** at 32.
+  `_pickWinner` first groups candidates within 5% of the fastest result. Its
+  VRAM headroom preference selected `n_cpu_moe=38` from that group. That trial
+  was about 4.7% faster than the baseline and fell inside the baseline tie
+  band, so Auto-tune kept the baseline and saved no settings.
+
 - **Arms never run on a real box** (2026-10-29, moved from the tracker): the ROCm (`rocm-smi --showmeminfo vram
   --csv`), Windows `typeperf` and macOS `vm_stat` memory probes are pinned by fixtures from documented formats only —
   no AMD card or Mac here; each answers null when unsure, which is the safety. The Apple-silicon fit and tune
@@ -2717,6 +2814,12 @@ English".
 ---
 
 ## 9 · Downloads
+
+- **The catalog shows the saved quant before making Download available again.** The edit dialog
+  waits for the shared model list and its details to refresh. A late poll cannot overwrite the
+  post-save list, and the quant shown on the row comes from the same catalog the downloader reads.
+  The remote selection and cache lookup both distinguish a plain quant from its UD-prefixed variant.
+  — *code, 2026-12-10* · `LuModelCatalog.vue`, `useRunnerModels.js`, `runner/api.js`, `runner/models.js`.
 
 - **GitHub gives each release asset a `digest`** (`"sha256:<hex>"`, the release API —
   docs.github.com/en/rest/releases/assets; seen on llama.cpp b11239, 2026-10-29). The llama.cpp download was never

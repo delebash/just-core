@@ -1185,10 +1185,10 @@ defineExpose({ openWizard });
             </div>
           </template>
           <template v-else-if="optState.status === 'done' && optState.best">
-            <!-- Self-diagnosing 2-minute pass (ROUND 8): a capped run that saved nothing
-                 routes the user deeper (the full sweep / the Tune dialog) instead of
-                 reading like a verdict — 2 minutes is a probe, not proof. -->
-            <span class="lu-qs-opt-ok">{{ t('kit.quickSetup.opt.optimized', { speed: fmtTps(optState.best.tokensPerSec) }) }} —
+            <span v-if="optState.compared === false && optState.best.label === 'baseline'" class="lu-muted">
+              {{ t('kit.quickSetup.opt.baselineMeasured', { speed: fmtTps(optState.best.tokensPerSec) }) }}
+            </span>
+            <span v-else class="lu-qs-opt-ok">{{ t('kit.quickSetup.opt.optimized', { speed: fmtTps(optState.best.tokensPerSec) }) }} —
               {{ optState.saved
                 ? t('kit.quickSetup.opt.saved')
                 : (optState.best.label === "baseline"

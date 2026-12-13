@@ -115,6 +115,7 @@ export const RunnerConfig = strictObject({
 export const RunnerModelInfo = strictObject({
   id: T.String(),
   name: T.String(),
+  quant: opt(T.String(), ""),
   tier: T.String(),
   params: opt(nullable(T.String()), null),
   activeParams: opt(nullable(T.String()), null),
@@ -134,6 +135,7 @@ export const RunnerModelInfo = strictObject({
   opTotal: opt(T.Integer(), 0),
   error: opt(T.String(), ""),
   ranHere: opt(T.Boolean(), false),
+  loadedHere: opt(T.Boolean(), false),
 });
 
 export const RunnerModelsResponse = strictObject({

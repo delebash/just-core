@@ -852,6 +852,7 @@ export function seedDefaultCatalog(h) {
  * are the app's seed data, not the shared stack's, so the catalog UI treats them as user
  * rows. An existing row gets the fill-empty touch-ups (2026-07-13) and the app's registered
  * known-stale heals (`modelCatalogHeals`, 2026-10-29), mirroring seedDefaultCatalog.
+ * A row with `reuse_existing_source` also leaves an existing entry for the same repo and quant in place.
  */
 export function seedExtraCatalog(h, rows) {
   const existing = new Map(h.all("select * from model_catalog", [], "model_catalog").map((r) => [r.id, r]));
@@ -868,6 +869,9 @@ export function seedExtraCatalog(h, rows) {
       writeSet(h, cr.id, set);
       continue;
     }
+    if (cr.reuse_existing_source && [...existing.values()].some(
+      (row) => identityKey(row.hf_repo, row.quant) === identityKey(cr.hf_repo, cr.quant),
+    )) continue;
     h.insert("model_catalog", catalogRow(cr, false));
     seedSamplers(h, cr.id, get(cr, "samplers"));
     added += 1;

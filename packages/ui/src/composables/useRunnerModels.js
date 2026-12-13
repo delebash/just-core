@@ -108,6 +108,8 @@ function _downloadTaskFor(modelId) {
 const IDLE = Object.freeze({ state: "", phase: "", done: 0, total: 0, rateText: "", error: "", label: "" });
 
 let timer = null;
+let nextRefreshId = 0;
+let appliedRefreshId = 0;
 function _startPoll() {
   if (!timer) timer = setInterval(refresh, 1500);
 }
@@ -119,7 +121,7 @@ function _stopPoll() {
 }
 
 // Feed the per-model tasks from the live status channels — the ONE poll that drives every bar.
-async function _syncTasks() {
+async function _syncTasks(refreshId) {
   let st = null;
   let downloads = {};
   // Pull the progress channels only when something could be advancing: a load/download in flight
@@ -141,6 +143,7 @@ async function _syncTasks() {
       /* transient — leave the bars where they were this tick */
     }
   }
+  if (refreshId !== appliedRefreshId) return;
   // A "loading" model present in the download map is a standalone download; else a spawn-load.
   const downloadingSet = new Set(
     Object.entries(downloads)
@@ -176,8 +179,13 @@ async function _syncTasks() {
 }
 
 export async function refresh() {
+  const refreshId = ++nextRefreshId;
   try {
-    data.value = await request("/v1/llm-runner/models");
+    const response = await request("/v1/llm-runner/models");
+    // A poll started before a catalog save can finish after the post-save read.
+    if (refreshId < appliedRefreshId) return true;
+    appliedRefreshId = refreshId;
+    data.value = response;
     error.value = "";
     // #305: when a model lands on disk or leaves it, refresh the picker cache so open dropdowns show it without a
     // reload — the picker lists the DOWNLOADED models only (llm/api.js), so the set compared is the rows on disk
@@ -189,11 +197,16 @@ export async function refresh() {
       useProviderModels().refreshModels(BUILTIN_PROVIDER_ID);
     }
     _lastBuiltinIds = builtinIds;
-    await _syncTasks();
-    if (anyLoading.value) _startPoll();
-    else _stopPoll();
+    await _syncTasks(refreshId);
+    if (refreshId === appliedRefreshId) {
+      if (anyLoading.value) _startPoll();
+      else _stopPoll();
+    }
+    return true;
   } catch (e) {
+    if (refreshId < appliedRefreshId) return true;
     error.value = e.message || kitT("kit.phase.err.catalog");
+    return false;
   } finally {
     loading.value = false;
   }

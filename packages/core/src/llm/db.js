@@ -52,6 +52,7 @@ export const ADDED_COLUMNS = [
   ["runtime_model", "min_ram_mb", "INTEGER NOT NULL DEFAULT 0"],
   ["runtime_model", "ref_speed", "VARCHAR NOT NULL DEFAULT '{}'"],
   ["model_measurements", "sec_per_image", "FLOAT NOT NULL DEFAULT 0"],
+  ["model_measurements", "model_artifact", "TEXT NOT NULL DEFAULT ''"],
   // how a runtime loads the model beyond its files — audio.cpp's family, task, session options and companions (round E)
   ["runtime_model", "spec", "VARCHAR NOT NULL DEFAULT '{}'"],
   // the side archives a build installs with (eSpeak NG beside audio.cpp — round E)

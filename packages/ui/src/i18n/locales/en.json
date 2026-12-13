@@ -164,7 +164,7 @@
         "untuned": "No measured settings for this PC yet — it runs on the engine's automatic memory fitting, which works but may not be the fastest.",
         "quick": "2-minute optimize",
         "full": "Full optimize",
-        "quickVsFull": "The 2-minute pass tries the most likely settings and keeps the best; Full keeps measuring (10 minutes or more) and is often several times faster to first token. Both are the same measured sweep as the model's Tune & measure, with the winner saved automatically. Other AI features pause while a sweep runs.",
+        "quickVsFull": "The 2-minute pass measures what fits in its time limit. Full compares more settings for faster generation and can take 10 minutes or more. Both use the same warm generation test as Tune & measure and save a faster configuration when they find one. Other AI features pause during the sweep.",
         "quickRunning": "2-minute optimize — measuring…",
         "fullRunning": "Optimizing for this PC…",
         "elapsed": "{time} elapsed",
@@ -177,7 +177,8 @@
         "optimized": "Optimized ✓ {speed}",
         "saved": "saved for this machine.",
         "quickNothing": "the 2-minute pass found nothing faster — Full optimize or the model's Tune dialog can search deeper.",
-        "alreadyFastest": "your current launch is already the fastest — nothing needed saving.",
+        "baselineMeasured": "Baseline measured at {speed}. A full sweep can compare more settings.",
+        "alreadyFastest": "the sweep kept your current settings.",
         "saveFailed": "save failed — open Tune & measure to save it.",
         "cancelled": "Optimize cancelled.",
         "failed": "Optimize failed."
@@ -417,6 +418,7 @@
         "estimated": "Estimated — needs ~{gb} GB VRAM",
         "youHave": "you have {gb} GB",
         "untested": "not yet tested on your PC class",
+        "loadedHere": "Loaded successfully on this PC",
         "estimatedLine": "{facts}."
       },
       "runsOn": {
@@ -534,6 +536,7 @@
       "sizeTitle": "Download size on disk",
       "sizeOnDisk": "Size on disk · {size}",
       "needs": "Needs {vram} GB VRAM · {ram} GB RAM",
+      "estimatedNeeds": "Estimated memory · {vram} GB VRAM · {ram} GB RAM",
       "needsUnknown": "Hardware needs unknown — edit the model to set its requirements",
       "yourNotes": "Your notes: {notes}",
       "benchTitle": "Published general-purpose benchmark rank (lower = better); “—” = unranked",
@@ -1005,7 +1008,8 @@
         "cancelTitle": "Stop after the current trial finishes",
         "running": "Auto-tuning — {detail}",
         "working": "working…",
-        "winner": "winner → grid (review, then Apply)"
+        "winner": "winner → grid (review, then Apply)",
+        "oneMeasured": "One configuration measured"
       },
       "title": "Tune & measure — {model}",
       "lede": "Each section shows where its switches come from — tweak, measure, then {apply}.",
@@ -1024,6 +1028,8 @@
       "globalLib": "Global launch defaults ↗",
       "measuring": "Measuring decode speed…",
       "result": {
+        "decodeTime": "{time} decoding",
+        "warmupTime": "{time} warm-up",
         "vram": "VRAM {gb} GB",
         "ram": "RAM {gb} GB",
         "cpu": "No GPU detected — measured on CPU.",

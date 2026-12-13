@@ -319,6 +319,7 @@ function fitTitle(m) {
     return m.minRamMb ? t("kit.modelCatalog.fit.embedCpuRam", { gb: gb(m.minRamMb) }) : t("kit.modelCatalog.fit.embedCpu");
   if (m.embedPlacement === "gpu")
     return t("kit.modelCatalog.fit.embedGpu", { gb: gb(m.embedLeftoverMb || 0) });
+  if (m.loadedHere) return t("kit.modelCatalog.fit.loadedHere");
   if (m.fit === "cpu") return t("kit.modelCatalog.fit.noGpu");
   if (m.fit === "unknown") return t("kit.modelCatalog.fit.vramUnknown");
   if (!m.minVramMb) return "";
@@ -992,9 +993,9 @@ async function saveModel() {
         await request(`/v1/ai/embed-templates?modelId=${encodeURIComponent(e.id.trim())}`, { method: "DELETE" });
       }
     }
-    editing.value = null;
-    await refresh();
-    loadCatalogMeta();
+    const [refreshed] = await Promise.all([refresh(), loadCatalogMeta()]);
+    if (refreshed) editing.value = null;
+    else saveErr.value = error.value;
   } catch (err) {
     saveErr.value = err.message || t("kit.modelCatalog.err.save");
   } finally {
@@ -1297,8 +1298,10 @@ refreshApplied();
                 <!-- Two labelled facts, each on its own line (the user's final shape,
                      2026-07-26): the download size, then the model's PC classes — the
                      answer to "what hardware does this run on" (see rowClasses). -->
-                <div v-if="rowSize(m)" class="lu-mrowmeta lu-muted" :title="t('kit.modelCatalog.sizeTitle')">
-                  {{ t('kit.modelCatalog.sizeOnDisk', { size: rowSize(m) }) }}
+                <div v-if="m.quant || rowSize(m)" class="lu-mrowmeta lu-muted" :title="t('kit.modelCatalog.sizeTitle')">
+                  <template v-if="m.quant">{{ t('kit.modelCatalog.form.quant') }} {{ m.quant }}</template>
+                  <template v-if="m.quant && rowSize(m)"> · </template>
+                  <template v-if="rowSize(m)">{{ t('kit.modelCatalog.sizeOnDisk', { size: rowSize(m) }) }}</template>
                 </div>
                 <!-- WHAT HARDWARE THIS NEEDS, in plain words on the row; the enumeration
                      of PC classes moved to the hover (2026-07-27, the user's call after
@@ -1315,7 +1318,7 @@ refreshApplied();
                   class="lu-mrowmeta lu-muted" :title="runsOnTitle(m)">
                   <!-- Display snaps UP real hardware sizes (§5.6/§8.15); the floors
                        themselves stay RAW (stored+compared) — the hover keeps raw. -->
-                  {{ t('kit.modelCatalog.needs', { vram: displayVramGb(m.minVramMb), ram: displayRamGb(m.minRamMb) }) }}
+                  {{ t(m.loadedHere ? 'kit.modelCatalog.estimatedNeeds' : 'kit.modelCatalog.needs', { vram: displayVramGb(m.minVramMb), ram: displayRamGb(m.minRamMb) }) }}
                 </div>
                 <div v-else-if="!embeddingOf(m)" class="lu-mrowmeta lu-muted">
                   {{ t('kit.modelCatalog.needsUnknown') }}
@@ -1362,6 +1365,9 @@ refreshApplied();
                      the plain feasibility chip, never a guess. The row states a
                      REAL measured tok/s once one exists (outranks the estimate). -->
                 <span class="lu-fit" :class="`lu-fit--${m.fit}`" :title="fitChipTitle(m)">{{ fitChipLabel(m) }}<template v-if="speedBandLabel(m)"> · {{ speedBandLabel(m) }}</template></span>
+                <div v-if="m.loadedHere && m.status !== 'loaded'" class="lu-mrowmeta lu-muted">
+                  {{ t('kit.modelCatalog.fit.loadedHere') }}
+                </div>
                 <div v-if="m.measuredTokS" class="lu-mrowmeta lu-muted"
                   :title="t('kit.modelCatalog.measuredTitle')">{{ t('kit.modelCatalog.tokS', { n: m.measuredTokS }) }}</div>
         </template>
@@ -1451,7 +1457,7 @@ refreshApplied();
     <!-- Add / edit a catalog model. Switch editing lives in the Lab (per-Task presets),
          not here — this form is catalog metadata only. -->
     <AppModal v-if="editing" :title="editingNew ? t('kit.modelCatalog.btn.add') : t('kit.modelCatalog.form.editTitle', { name: editing.name || editing.id })"
-      :max-width="'560px'" @close="cancelEdit">
+      :max-width="'560px'" :closable="!saving" @close="cancelEdit">
       <div class="lu-mm-form">
         <label class="lu-mm-l">{{ t('kit.modelCatalog.form.name') }}<UiInput v-model="editing.name" :placeholder="EXAMPLE.name" /></label>
         <!-- The id isn't a field to fill — it's derived from the name on save. Show
@@ -1582,7 +1588,7 @@ refreshApplied();
         <div v-if="saveErr" class="lu-error">{{ saveErr }}</div>
       </div>
       <template #footer>
-        <UiButton intent="ghost" @click="cancelEdit">{{ t('kit.common.cancel') }}</UiButton>
+        <UiButton intent="ghost" :disabled="saving" @click="cancelEdit">{{ t('kit.common.cancel') }}</UiButton>
         <span class="lu-mm-spacer" />
         <UiButton intent="primary" :loading="saving" @click="saveModel">{{ editingNew ? t('kit.modelCatalog.btn.add') : t('kit.common.save') }}</UiButton>
       </template>

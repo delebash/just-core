@@ -1512,6 +1512,7 @@ export class ModelMeasurementStore {
       backend = null,
       ramModelMb = 0,
       secPerImage = 0.0,
+      modelArtifact = "",
     },
   ) {
     const h = db.session();
@@ -1534,6 +1535,7 @@ export class ModelMeasurementStore {
           ram_model_mb: pyIntOf(pyOr(ramModelMb, 0)),
           // An image runtime's speed, in its own unit (fit.speedBand: lower is faster).
           sec_per_image: pyFloatParse(pyOr(secPerImage, 0)),
+          model_artifact: modelArtifact,
         }).lastInsertRowid,
       );
       const seen = new Set();
@@ -1578,6 +1580,7 @@ export class ModelMeasurementStore {
       realtimeX: Number(m.realtime_x || 0),
       ramModelMb: m.ram_model_mb || 0,
       secPerImage: Number(m.sec_per_image || 0),
+      ...(m.model_artifact ? { modelArtifact: m.model_artifact } : {}),
       switches: flags.get(m.id) || [],
     }));
   }

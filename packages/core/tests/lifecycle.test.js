@@ -1551,19 +1551,44 @@ test("reload_respawns_dead_router", async () => {
 
 // ── measure / tokenize (re-homed onto the router, routed by model id) ─────────
 
+const decodeProbe = (tokens, decodeMs, draft = null) => ({
+  completionTokens: tokens, decodeTokens: tokens, decodeMs, ms: decodeMs + 5000, draft,
+});
+
 test("measure_probes_running_model", async () => {
   const svc = serviceFor(tmp());
   await svc.load(TEST_MODEL.id);
   await join5(svc);
   const out = await svc.measure({
-    probe: () => [256, 2000.0, null], // 256 tokens in 2.0s → 128 tok/s
+    probe: () => decodeProbe(256, 2000.0), // 256 tokens in 2.0s of decode → 128 tok/s
     sample: () => ({ vramTotalMb: 8000, ramTotalMb: 32000 }),
   });
   expect(out.ok).toBe(true);
   expect(out.tokensPerSec).toBe(128.0);
   expect(out.completionTokens).toBe(256);
+  expect(out.decodeMs).toBe(2000);
+  expect(out.ms).toBe(7000);
   expect(out.modelId).toBe(TEST_MODEL.id);
   expect(out.vramTotalMb === 8000 && out.ramTotalMb === 32000).toBe(true);
+});
+
+test("the live measure probe warms the model before reading decode timings", async () => {
+  const fetch = vi.spyOn(http, "fetch")
+    .mockResolvedValueOnce(Response.json({ timings: { predicted_n: 8, predicted_ms: 8000 } }))
+    .mockResolvedValueOnce(Response.json({
+      usage: { completion_tokens: 128 }, timings: { predicted_n: 128, predicted_ms: 4000, prompt_ms: 9000 },
+    }))
+    .mockImplementation(() => { throw new Error("unexpected extra request"); });
+  try {
+    const result = await lifecycle._defaultMeasureProbe("http://runner", "prompt", 128, { modelId: TEST_MODEL.id });
+    expect(fetch.mock.calls.map(([, options]) => JSON.parse(options.body))).toEqual([
+      { model: TEST_MODEL.id, messages: [{ role: "user", content: "prompt" }], stream: false, max_tokens: 8 },
+      { model: TEST_MODEL.id, messages: [{ role: "user", content: "prompt" }], stream: false, max_tokens: 128 },
+    ]);
+    expect(result).toMatchObject({ completionTokens: 128, decodeTokens: 128, decodeMs: 4000 });
+  } finally {
+    fetch.mockRestore();
+  }
 });
 
 test("measure_surfaces_draft_acceptance", async () => {
@@ -1571,10 +1596,10 @@ test("measure_surfaces_draft_acceptance", async () => {
   const svc = serviceFor(tmp());
   await svc.load(TEST_MODEL.id);
   await join5(svc);
-  const out = await svc.measure({ probe: () => [200, 1000.0, { n: 173, accepted: 104 }], sample: () => ({}) });
+  const out = await svc.measure({ probe: () => decodeProbe(200, 1000.0, { n: 173, accepted: 104 }), sample: () => ({}) });
   expect(out.draftN === 173 && out.draftNAccepted === 104).toBe(true);
   expect(out.draftAcceptance).toBe(Math.round((104 / 173) * 10000) / 10000);
-  const out2 = await svc.measure({ probe: () => [200, 1000.0, null], sample: () => ({}) });
+  const out2 = await svc.measure({ probe: () => decodeProbe(200, 1000.0), sample: () => ({}) });
   expect("draftAcceptance" in out2).toBe(false);
 });
 
@@ -1585,11 +1610,11 @@ test("measure_falls_back_to_router_authority_when_ledger_stale", async () => {
   await join5(svc);
   svc._resident.get(TEST_MODEL.id).status = "starting"; // stale ledger
   svc._routerModels = () => routerView([TEST_MODEL.id, "loaded"]);
-  const out = await svc.measure({ probe: () => [100, 1000.0, null], sample: () => ({}) });
+  const out = await svc.measure({ probe: () => decodeProbe(100, 1000.0), sample: () => ({}) });
   expect(out.ok === true && out.modelId === TEST_MODEL.id).toBe(true);
   // Truly absent from the router → still refused.
   svc._routerModels = () => routerView();
-  const out2 = await svc.measure({ probe: () => [1, 1.0, null], sample: () => ({}) });
+  const out2 = await svc.measure({ probe: () => decodeProbe(1, 1.0), sample: () => ({}) });
   expect(out2.ok).toBe(false);
   expect(out2.error).toContain("no model running");
 });
@@ -1599,7 +1624,7 @@ test("measure_passes_model_id", async () => {
   const seen = {};
   const probe = (_url, _p, _n, { modelId = "" } = {}) => {
     seen.mid = modelId;
-    return [1, 1000.0, null];
+    return decodeProbe(1, 1000.0);
   };
   const svc = serviceFor(tmp());
   await svc.load(TEST_MODEL.id);
@@ -1610,7 +1635,7 @@ test("measure_passes_model_id", async () => {
 
 test("measure_requires_running_model", async () => {
   const svc = serviceFor(tmp()); // never loaded → idle
-  const out = await svc.measure({ probe: () => [1, 1.0, null], sample: () => ({}) });
+  const out = await svc.measure({ probe: () => decodeProbe(1, 1.0), sample: () => ({}) });
   expect(out.ok).toBe(false);
   expect(out.error).toContain("no model running");
 });

@@ -257,11 +257,11 @@ const strip = (s) => String(s ?? "").trim();
  *     — the model's resolved Plane-1 switch defaults PLUS its Plane-2 recommended samplers
  *     (read from the catalog row), so the Lab + the model-card KnobGrid seed the real launch
  *     flags + sampler baseline before tuning — read-only;
- *   - `resolveOrigins(modelId)` → [merged, origins] (provenance-aware, preferred when given);
- *   - `resolveBaselineOrigins(modelId)` → [merged, origins]: the same resolve WITHOUT the
+ *   - `resolveOrigins(modelId)` → [merged, origins, automaticMemory] (preferred when given);
+ *   - `resolveBaselineOrigins(modelId)` → [merged, origins, automaticMemory]: the same resolve WITHOUT the
  *     machine tune — serves resolved-defaults?excludeTune=1, which "Refresh from defaults"
  *     loads into the Tune grid (§7.6, 2026-07-08);
- *   - `previewFitFn(modelId)` → the runner's fit preview (may be async);
+ *   - `previewFitFn(modelId, switches)` → the runner's fit preview (may be async);
  *   - `listFilesFn(repo, revision)` → ListFilesResponse data (async): mounts POST list-files;
  *   - `inspectFn(repo, quant, revision)` → InspectResponse data (async): mounts POST inspect;
  *   - `classTuneRefsFn()` → [{modelId, classKey}], `classKeyFn()` → this box's class;
@@ -348,10 +348,11 @@ export function makeCatalogRouter(
         // wired it falls through to the normal resolve (honest fallback).
         let merged;
         let origins;
+        let automaticMemory;
         if (excludeTune && resolveBaselineOrigins != null) {
-          [merged, origins] = await resolveBaselineOrigins(modelId);
+          [merged, origins, automaticMemory] = await resolveBaselineOrigins(modelId);
         } else if (resolveOrigins != null) {
-          [merged, origins] = await resolveOrigins(modelId);
+          [merged, origins, automaticMemory] = await resolveOrigins(modelId);
         } else {
           merged = await resolveSwitches(modelId);
           origins = {};
@@ -371,16 +372,18 @@ export function makeCatalogRouter(
         if (previewFitFn != null) {
           let pv;
           try {
-            pv = (await previewFitFn(modelId)) || {};
+            pv = (await previewFitFn(modelId, merged)) || {};
           } catch {
             pv = {}; // an enrichment must never break the grid seed
           }
           if (truthy(pv.ok)) {
-            const fitVals = [
-              ["n_gpu_layers", pv.nGpuLayers],
-              ["ctx_len", pv.ctxLen],
-            ];
-            if (truthy(pv.isMoe)) fitVals.push(["n_cpu_moe", pv.nCpuMoe]);
+            const fitVals = [["ctx_len", pv.ctxLen]];
+            // Copying a placement estimate into the editable grid would make the
+            // first trial pin it instead of letting llama.cpp fit the live hardware.
+            if (!automaticMemory) {
+              fitVals.unshift(["n_gpu_layers", pv.nGpuLayers]);
+              if (truthy(pv.isMoe)) fitVals.push(["n_cpu_moe", pv.nCpuMoe]);
+            }
             computed = fitVals
               .filter(([k, v]) => v != null && !Object.hasOwn(merged, k))
               .map(([k, v]) => ({ flagName: k, flagValue: pyStrScalar(v) }));

@@ -25,10 +25,8 @@
 // per alternate draft file the repo ships (measured and shown, never saved; the durable
 // choice lives on the catalog row). Doc: docs/plans/2026-07-19-draft-fit-floor-and-lab-measure.md.
 //
-// BENCH-METHOD CAVEAT (on-box incident 3, 2026-07-06): a verbatim-repeated prompt hits
-// llama's prompt cache and TTFT collapses to decode-only — `measure` reads DECODE tok/s
-// (cache-insensitive), which is why the sweep compares decode rates; any future TTFT-shaped
-// trial must cache-bust its prompt head per run.
+// Each trial warms the model first. `measure` reads llama.cpp's decode timing, which
+// excludes prompt processing and can compare trials even when the prompt cache is warm.
 //
 // Layering: this module owns the MECHANICS (service-driving sweep + job state). The ROUTER
 // FACTORY takes the llm layer's `resolveSwitches` + `saveTune` callables via DI (mounted by
@@ -562,7 +560,8 @@ export class AutoTuner {
         if (await cancelled()) return;
       }
 
-      const best = AutoTuner._pickWinner(this.status().trials);
+      const trials = this.status().trials;
+      const best = AutoTuner._pickWinner(trials);
       if (best === null) {
         // (the cap can trip before ANY trial succeeded — restore, then the honest error state)
         if (this._budgetAbortedLoad) await budgetRestore();
@@ -571,9 +570,10 @@ export class AutoTuner {
       }
       let saved = false;
       let detail = "";
+      const compared = trials.filter((trial) => trial.ok && !trial.informational).length > 1;
       if (best.label === "baseline") {
         // Strict-beat: the current launch stands — save nothing.
-        detail = "current launch is already best — nothing saved";
+        detail = compared ? "baseline kept after comparison — nothing saved" : "baseline measured";
       } else if (save && saveFn !== null) {
         try {
           await saveFn(modelId, best.switches);
@@ -587,7 +587,7 @@ export class AutoTuner {
       // The chip reads a model's NEWEST measurement: what the model runs with from now — the saved winner, else the
       // current launch (the baseline trial) — is written again as the newest row, so the chip shows its speed, not the
       // last trial's (JustWrite's 12B, 2026-10-29: "Tuned by auto-tune" read the F16 draft's 18.5, the winner ran 20.5).
-      const kept = saved ? best : this.status().trials.find((t) => t.label === "baseline" && t.ok);
+      const kept = saved ? best : trials.find((t) => t.label === "baseline" && t.ok);
       if (kept && this._recordFn !== null) {
         try {
           await this._recordFn(modelId, kept);
@@ -601,7 +601,7 @@ export class AutoTuner {
         if (this._budgetAbortedLoad) await budgetRestore();
         detail = `time budget reached — ${detail || "kept the best result so far"}`;
       }
-      this._set({ status: "done", detail, best, saved });
+      this._set({ status: "done", detail, best, saved, compared });
     } catch (exc) {
       // job boundary
       log.exception("auto-tune failed", exc);

@@ -661,31 +661,41 @@ async function postJson(url, body, timeoutMs) {
 }
 
 /**
- * POST a fixed prompt to the running llama-server → [completionTokens, decodeMs, draft].
- * `draft` is {n, accepted} read from the response `timings` when speculative decoding
- * actually ran (llama.cpp `draft_n` / `draft_n_accepted`), else null — the MTP acceptance
- * signal (T3). In router mode the body carries `"model"` so the router dispatches to the
- * right resident child. A real network call — injected in tests. The timing includes the
- * body, as requests' (non-streaming) post did.
+ * Warm the loaded model with a short completion, then read llama.cpp's own decode timing
+ * from the next completion. The warm-up absorbs first-request overhead such as faulting
+ * in memory-mapped weights. The measured request's wall time is kept separately.
  */
 export async function _defaultMeasureProbe(url, prompt, maxTokens, { modelId = "" } = {}) {
-  const body = { messages: [{ role: "user", content: prompt }], max_tokens: maxTokens, stream: false };
+  const body = { messages: [{ role: "user", content: prompt }], stream: false };
   if (modelId) body.model = modelId;
-  const t0 = monotonic();
   const target = `${rstrip(url, "/")}/v1/chat/completions`;
-  const resp = await postJson(target, body, 120_000);
-  const text = await resp.text();
-  const ms = (monotonic() - t0) * 1000;
-  if (!resp.ok) throw new HttpStatusError(resp.status, target, text);
-  const payload = (text ? JSON.parse(text) : null) || {};
-  const usage = payload.usage || {};
-  const timings = payload.timings || {};
+  const complete = async (tokens) => {
+    const response = await postJson(target, { ...body, max_tokens: tokens }, 120_000);
+    const text = await response.text();
+    if (!response.ok) throw new HttpStatusError(response.status, target, text);
+    return text;
+  };
+  const started = monotonic();
+  await complete(8);
+  const warmed = monotonic();
+  const text = await complete(maxTokens);
+  const ms = (monotonic() - warmed) * 1000;
+  const payload = JSON.parse(text);
+  const timings = payload?.timings ?? {};
+  const decodeTokens = Number(timings.predicted_n);
+  const decodeMs = Number(timings.predicted_ms);
+  if (!Number.isInteger(decodeTokens) || decodeTokens <= 0 || !Number.isFinite(decodeMs) || decodeMs <= 0) {
+    throw new RuntimeError("The engine returned no decode timing for the measurement.");
+  }
   // `draft_n` is present ONLY when a draft model / built-in MTP head actually speculated.
   const draft =
     timings && typeof timings === "object" && "draft_n" in timings
       ? { n: pyInt(timings.draft_n || 0), accepted: pyInt(timings.draft_n_accepted || 0) }
       : null;
-  return [pyInt(usage.completion_tokens || 0), ms, draft];
+  return {
+    completionTokens: pyInt(payload.usage?.completion_tokens ?? decodeTokens),
+    decodeTokens, decodeMs, ms, warmupMs: (warmed - started) * 1000, draft,
+  };
 }
 
 /** The box's resource context (TOTALS, from hardware detect). Per-process USED VRAM/RAM is a
@@ -901,6 +911,28 @@ export function _switchesToOverrides(switches) {
   return ov;
 }
 
+function usesAutomaticMemory(ov, origins, factoryFlags) {
+  return Boolean(
+    (ov.noMmap || ov.mlock) &&
+    (!ov.noMmap || factoryFlags?.has("no_mmap")) &&
+    (!ov.mlock || factoryFlags?.has("mlock")) &&
+    ov.nGpuLayers == null && ov.nCpuMoe == null &&
+    !Object.values(origins || {}).some((origin) => origin === "class" || origin === "tune") &&
+    !ov.extraFlags.some((flag) => /^(?:-lm|--load-mode|--mmap|--no-mmap|--mlock|--direct-io|-ngl|--(?:gpu-layers|n-gpu-layers|cpu-moe|n-cpu-moe)|-cmoe|-ncmoe|--?fit)(?:=|$)/.test(flag)),
+  );
+}
+
+/** Effective baseline for callers that send a complete launch config back to the runner.
+ * Explicit false values survive a trial that pins placement, and can be saved with its results. */
+export function resolveLaunchDefaults([switches, origins, factoryFlags]) {
+  if (!usesAutomaticMemory(_switchesToOverrides(switches), origins, factoryFlags)) return [switches, origins, false];
+  return [
+    { ...switches, no_mmap: "false", mlock: "false" },
+    { ...origins, no_mmap: "computed", mlock: "computed" },
+    true,
+  ];
+}
+
 /**
  * THE (b) decision (user, 2026-07-22 — pass-1 plan T7 options; no upstream report): on
  * Windows, --mlock combined with --no-mmap can NEVER lock — llama.cpp's no-mmap heap buffer is
@@ -928,7 +960,10 @@ export function _stripInertMlock(ov) {
  * `RunnerService.modelDownloaded` (the catalog badge).
  */
 export function _wantsDraft(ov, model) {
-  return ov != null && ov.specType === "draft-mtp" && !ov.modelDraft && Boolean(model?.mtpDraftFile);
+  if (ov?.specType !== "draft-mtp" || ov.modelDraft || !model?.mtpDraftFile) return false;
+  // Older catalog edits could auto-pick a DFlash file from MTP/. Use the main
+  // model’s own MTP head when it has one, since the selected mode needs MTP.
+  return !(model.mtpBuiltin && models.isDflashDraftFile(model.mtpDraftFile));
 }
 
 export function _idle() {
@@ -1133,6 +1168,7 @@ export class RunnerService {
       hardwareFn = memoHardware,
       catalogFn = _defaultCatalogFn,
       switchesFn = _defaultSwitchesFn,
+      switchesWithOriginsFn = null,
       identifyFn = _defaultIdentifyFn,
       embeddingIdsFn = _defaultEmbeddingIdsFn,
       defaultLlmIdFn = null,
@@ -1176,7 +1212,8 @@ export class RunnerService {
     this._configFn = configFn;
     this._hardwareFn = hardwareFn;
     this._catalogFn = catalogFn;
-    this._switchesFn = switchesFn;
+    this._switchesWithOriginsFn = switchesWithOriginsFn;
+    this._switchesFn = switchesWithOriginsFn ? (modelId) => switchesWithOriginsFn(modelId)[0] : switchesFn;
     this._identifyFn = identifyFn;
     this._embeddingIdsFn = embeddingIdsFn;
     // The LOCAL chat default's catalog id ("" when the chat default is cloud/Ollama) — the
@@ -2635,22 +2672,23 @@ export class RunnerService {
     if (!(await this._servingModel(mid, "measure"))) return { ok: false, error: "no model running — load one first" };
     probe = probe || self._defaultMeasureProbe;
     sample = sample || self._defaultMeasureSample;
-    let ct;
-    let ms;
-    let draft;
+    let measurement;
     try {
-      [ct, ms, draft] = await probe(router.url, prompt, maxTokens, { modelId: mid });
+      measurement = await probe(router.url, prompt, maxTokens, { modelId: mid });
     } catch (exc) {
       return { ok: false, error: errText(exc) }; // surface the probe error, don't crash
     }
-    const tps = ms > 0 && ct ? pyRound(ct / (ms / 1000), 1) : 0.0;
+    const { completionTokens, decodeTokens, decodeMs, ms, warmupMs = 0, draft } = measurement;
+    const tps = pyRound((decodeTokens * 1000) / decodeMs, 1);
     this._arbiter.touch(mid); // a measure is a use — keep it warm in the LRU
     const out = {
       ok: true,
       modelId: mid,
       tokensPerSec: tps,
-      completionTokens: ct,
+      completionTokens,
       ms: pyRound(ms, 1),
+      decodeMs: pyRound(decodeMs, 1),
+      warmupMs: pyRound(warmupMs, 1),
       ...(await sample()),
     };
     // Speculative-decoding acceptance (MTP, T3): present ONLY when the probe's completion
@@ -3470,9 +3508,18 @@ export class RunnerService {
       // presets. Ad-hoc #20 "Tune & measure" switches win last (an
       // unknown key → extraFlags via the same converter) — the Lab per-load tuning (Option A)
       // rides in `ov`.
-      const baseSwitches = this._switchesFn(modelId) || {};
+      const [baseSwitches, origins, factoryFlags] = this._switchesWithOriginsFn?.(modelId) ?? [this._switchesFn(modelId) || {}];
+      const requested = truthy(switches) ? _switchesToOverrides(switches) : null;
       let ov = _mergeOverrides(_switchesToOverrides(baseSwitches), overrides);
-      if (truthy(switches)) ov = _mergeOverrides(ov, _switchesToOverrides(switches));
+      if (requested) ov = _mergeOverrides(ov, requested);
+      const memoryModeOmitted = [overrides?.noMmap, overrides?.mlock, requested?.noMmap, requested?.mlock].every((v) => v == null);
+      if (memoryModeOmitted && usesAutomaticMemory(ov, origins, factoryFlags)) {
+        // Auto fit can place experts in file-backed pages. Leave the factory RAM-copy
+        // and locking preferences out of an untuned launch so fit can run with live VRAM.
+        ov.noMmap = null;
+        ov.mlock = null;
+        log.info(`loading ${modelId} with the engine's default memory mapping (automatic placement)`);
+      }
       // After the FULL merge: backend applicability (Pass 2) then the (b) rule.
       ov = _stripInertMlock(this._applyBackendApplicability(ov));
 
@@ -3638,7 +3685,7 @@ export class RunnerService {
         // Phase 5 (§6.3): persist the confirmed load's footprint as a source='load'
         // measurement row (switches = the fingerprint raw material), and — when the true-up
         // really measured — the observed per-backend overhead as a machine row.
-        await this._persistLoadFootprint(modelId, truedMb, truedSrc, fit, ov, hw, config);
+        await this._persistLoadFootprint(model, truedMb, truedSrc, fit, ov, hw, config);
         Object.assign(this._residentEntry(modelId), {
           status: "running",
           url: this._router.url,
@@ -3752,8 +3799,9 @@ export class RunnerService {
    * invalidates old rows by simple non-match). Best-effort: persistence must never fail a
    * load; unwired (standalone/tests) → no-op.
    */
-  async _persistLoadFootprint(modelId, truedMb, source, f, ov, hw, config) {
+  async _persistLoadFootprint(model, truedMb, source, f, ov, hw, config) {
     if (this._recordLoadFn == null) return;
+    const modelId = model.id;
     try {
       const switches = RunnerService._fitConfigSwitches(f, ov);
       await this._recordLoadFn(modelId, {
@@ -3761,6 +3809,7 @@ export class RunnerService {
         switches,
         source: "load",
         label: `load footprint (${source})`,
+        modelArtifact: models.modelArtifact(model),
       });
       if (source === "measured" && f.nGpuLayers > 0 && f.vramMb > 0) {
         const backend = hardware.activeBackend(hw);
@@ -4949,6 +4998,7 @@ function defaultCacheRoot() {
 export function configureService({
   catalogFn = null,
   switchesFn = null,
+  switchesWithOriginsFn = null,
   identifyFn = null,
   embeddingIdsFn = null,
   defaultLlmIdFn = null,
@@ -4971,6 +5021,7 @@ export function configureService({
   const fns = {
     catalogFn,
     switchesFn,
+    switchesWithOriginsFn,
     identifyFn,
     embeddingIdsFn,
     defaultLlmIdFn,

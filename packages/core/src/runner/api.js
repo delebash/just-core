@@ -654,6 +654,8 @@ async function modelsView(vramMb) {
     model_id: r.modelId ?? "",
     machine_key: r.machineKey ?? "",
     backend: r.backend ?? "",
+    source: r.source ?? "",
+    artifact: r.modelArtifact ?? "",
     tokens_per_sec: pyFloatParse(r.tokensPerSec || 0),
     switches: Object.fromEntries((r.switches || []).map((f) => [f.flagName, f.flagValue])),
   }));
@@ -690,6 +692,12 @@ async function modelsView(vramMb) {
   // model ran here. Machine-keyed only: a backend switch changes speed, not the fact that it
   // ran. The pseudo-rows (__machine_ram_bw__, __overhead__) never match a catalog id.
   const ranHereIds = new Set(measPlain.filter((r) => r.machine_key === mkey).map((r) => r.model_id));
+  const loadedHere = new Map();
+  for (const r of measPlain) {
+    if (r.machine_key !== mkey || r.backend !== backend || r.source !== "load" || !r.artifact) continue;
+    if (!loadedHere.has(r.model_id)) loadedHere.set(r.model_id, new Set());
+    loadedHere.get(r.model_id).add(r.artifact);
+  }
 
   /** [band, predicted tok/s, measured tok/s] for one chat row. */
   const speed = (m) => {
@@ -746,16 +754,26 @@ async function modelsView(vramMb) {
     // `modelDownloaded`, one extra glob only for a model that HAS files.
     const gguf = downloaded ? models.cachedGgufPath(m.hfRepo, m.quant, { cacheRoot: hfCache, mmproj: m.mmproj ?? null }) : null;
     const op = truthy(get(ops, m.id, null)) ? ops[m.id] : {};
+    const status = statusFor(m.id, downloaded);
+    const testedLoad = loadedHere.get(m.id)?.has(models.modelArtifact(m)) ?? false;
+    let fitHere = modelFit(m, fitVram, hw.ramMb, margin);
+    // The full-residency estimate can reject a model whose CPU weights are file-backed.
+    // A confirmed load of this artifact is evidence for this box, never for a hypothetical VRAM size.
+    if (fitHere === "no" && vramMb === null && testedLoad) {
+      fitHere = "tight";
+      if (status === "loaded") fitHere = fitVram > 0 ? "ok" : "cpu";
+    }
     rows.push({
       id: m.id,
       name: m.name,
+      quant: m.quant,
       tier: m.tier,
       params: m.totalParams ?? null,
       activeParams: m.activeParams ?? null,
       minVramMb: m.recommendedFor?.minVramMb ?? null,
       minRamMb: m.minRamMb ?? null,
-      fit: modelFit(m, fitVram, hw.ramMb, margin),
-      status: statusFor(m.id, downloaded),
+      fit: fitHere,
+      status,
       downloaded,
       localDir: gguf ? path.dirname(gguf) : "",
       embedPlacement: place,
@@ -764,6 +782,7 @@ async function modelsView(vramMb) {
       predTokS: pred,
       measuredTokS: meas,
       ranHere: ranHereIds.has(m.id),
+      loadedHere: testedLoad,
       detail: get(op, "detail", ""),
       opDone: get(op, "done", 0),
       opTotal: get(op, "total", 0),

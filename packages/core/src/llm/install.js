@@ -118,17 +118,22 @@ export function mountLlmRouters(app, { featurePrompts, config, allowKeyReveal, d
     }
   };
 
+  const launchDefaults = (mid, hwKey) => lifecycle.resolveLaunchDefaults(
+    switchResolve.resolveModelSwitchesWithOrigins(mid, hwKey, currentClassKey()),
+  );
+  const baselineSwitches = (mid) => launchDefaults(mid, "")[0];
+
   app.route(
     "/",
     makeCatalogRouter(stores.getModelCatalogStore, {
       classTuneRefsFn: stores.listClassTuneRefs,
       classKeyFn: currentClassKey,
-      resolveSwitches: (mid) => switchResolve.resolveModelSwitches(mid, currentHwKey(), currentClassKey()),
+      resolveSwitches: (mid) => launchDefaults(mid, currentHwKey())[0],
       inspectFn: (repo, quant, revision = "main") => identity.inspectModelFromLink(repo, quant, revision),
       listFilesFn: (repo, revision = "main") => runnerModels.listRepoGgufs(repo, revision),
-      previewFitFn: (modelId) => lifecycle.getService().previewFit(modelId),
-      resolveOrigins: (mid) => switchResolve.resolveModelSwitchesWithOrigins(mid, currentHwKey(), currentClassKey()),
-      resolveBaselineOrigins: (mid) => switchResolve.resolveModelSwitchesWithOrigins(mid, "", currentClassKey()),
+      previewFitFn: (modelId, switches) => lifecycle.getService().previewFit(modelId, switches),
+      resolveOrigins: (mid) => launchDefaults(mid, currentHwKey()),
+      resolveBaselineOrigins: (mid) => launchDefaults(mid, ""),
       onReset: stopRunnerBestEffort,
     }),
   );
@@ -146,7 +151,7 @@ export function mountLlmRouters(app, { featurePrompts, config, allowKeyReveal, d
   app.route(
     "/",
     makeModelTunesRouter(stores.getModelTuneStore, currentHwKey, {
-      resolveBaseline: (mid) => switchResolve.resolveModelSwitches(mid, "", currentClassKey()),
+      resolveBaseline: baselineSwitches,
       measurementsFn: (mid) => stores.getModelMeasurementStore().list(mid),
       classKeyFn: currentClassKey,
       classConfigsFn: () => stores.getClassTuneStore().listAll(),
@@ -171,7 +176,7 @@ export function mountLlmRouters(app, { featurePrompts, config, allowKeyReveal, d
       .map((k) => ({ flagName: k, flagValue: pyStr(switches[k]) }));
     let baseline = null;
     try {
-      baseline = switchResolve.resolveModelSwitches(modelId, "", currentClassKey());
+      baseline = baselineSwitches(modelId);
     } catch {
       baseline = null; // a baseline failure must not block the save
     }
@@ -195,7 +200,7 @@ export function mountLlmRouters(app, { featurePrompts, config, allowKeyReveal, d
   app.route(
     "/",
     makeAutotuneRouter(
-      (mid) => switchResolve.resolveModelSwitches(mid, currentHwKey(), currentClassKey()),
+      (mid) => launchDefaults(mid, currentHwKey())[0],
       saveTune,
       { recordMeasurement },
     ),
@@ -376,6 +381,7 @@ export function wireRunnerCatalog(
         totalParams: r.totalParams || null,
         activeParams: r.activeParams || null,
         mtp: r.mtp,
+        mtpBuiltin: r.mtpBuiltin,
         pooling: r.pooling,
         embedding: r.embedding,
         mtpDraftRepo: r.mtpDraftRepo,
@@ -406,7 +412,7 @@ export function wireRunnerCatalog(
     if (!d.llmId || d.llmId === "local-llamacpp") return false;
     return stores.getProviderStore().get(d.llmId)?.local === false;
   };
-  const switchesFn = (modelId) => switchResolve.resolveModelSwitches(modelId, currentHwKey(), currentClassKey());
+  const switchesWithOriginsFn = (modelId) => switchResolve.resolveModelSwitchesWithOrigins(modelId, currentHwKey(), currentClassKey());
   const identifyFn = async (modelId, ggufPath) => {
     const { fetchGenerationConfigSamplers } = await import("../runner/gguf_remote.js");
     return identity.detectAndStoreModelType(modelId, ggufPath, {
@@ -475,7 +481,7 @@ export function wireRunnerCatalog(
       at: Date.now(),
       rows: [],
     });
-  const recordLoad = (modelId, { vramModelMb = 0, switches, source, label, ramModelMb = 0 }) => {
+  const recordLoad = (modelId, { vramModelMb = 0, switches, source, label, ramModelMb = 0, modelArtifact = "" }) => {
     const store = stores.getModelMeasurementStore();
     const sw = switches || {};
     const rows = Object.keys(sw)
@@ -492,13 +498,14 @@ export function wireRunnerCatalog(
       vramModelMb: Math.trunc(vramModelMb),
       kind: "llm",
       ramModelMb: Math.trunc(ramModelMb),
+      modelArtifact,
     });
     store.pruneLoadRows(modelId, currentHwKey(), stores.listFitRelevantFlags(), stores.loadRowsKeep(), source);
   };
 
   lifecycle.configureService({
     catalogFn,
-    switchesFn,
+    switchesWithOriginsFn,
     identifyFn,
     embeddingIdsFn,
     defaultLlmIdFn,
