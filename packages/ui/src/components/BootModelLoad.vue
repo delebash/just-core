@@ -6,19 +6,19 @@
 // bar while the gate runs, then the model's load bar TITLED WITH THE MODEL NAME
 // (shared behavior: every consumer shows which model is warming) — plus the one
 // universal escape. Auto-dismisses on resident (700 ms beat: taskFor emits only
-// running/error/empty, never "done", so the bar simply stops). An error leaves
-// the bar showing its own Retry; a Cancel ends the bar (the task goes idle) and
-// leaves Continue — Continue never traps anyone on a boot screen.
+// running/error/empty, never "done", so the bar simply stops). Continue is
+// available as soon as the warm-up splash opens, including while the engine
+// status check is pending and after Cancel returns the task to idle.
 // The host owns the splash PAGE — plate, layout, z-index — and v-ifs it on
 // `warmModelId` (exported beside startWarmOnBoot); this control owns everything
-// inside the load group and renders nothing until a task actually exists.
+// inside the load group.
 // `#failed` slot (2026-09-29, additive): under a load that ended in error, the host
 // adds its own help — JustVoice offers to stop speech engines left over from an
 // earlier session, which were holding the GPU memory the model needed. Slot props:
 // { task, modelId }; `task.retry()` is the bar's own Retry. A host that fills nothing gets the
 // kit's default (the template audit, 2026-10-19): "What can I do?", which leaves the splash and
 // opens the app's Troubleshooting help page — shown only when the app has that page.
-import { computed, ref, watch } from "vue";
+import { computed, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import DownloadBar from "../common/components/DownloadBar.vue";
 import { helpConfig, openHelp } from "../common/services/help.js";
@@ -41,21 +41,14 @@ const warmRowStatus = computed(() => warmRow.value?.status || "");
 // the bar's title is the model's NAME (the header's shared behavior); its id only while the list hasn't come
 const warmTitle = computed(() => warmRow.value?.name || warmModelId.value);
 // `immediate` (2026-10-05): when the list ALREADY says loaded as the splash
-// mounts, nothing changes, so a plain watch never fired — and retryLoad of a
-// resident model starts no task, so there was no Continue either. JustVoice's
-// headless checks hung on "JustVoice" for minutes, three times running.
+// mounts, nothing changes, so a plain watch never fired. retryLoad of a
+// resident model starts no task.
 watch(warmRowStatus, (s) => {
   if (warmModelId.value && (s === "loaded" || s === "sleeping")) setTimeout(dismiss, 700);
 }, { immediate: true });
 function dismiss() {
   warmModelId.value = ""; // the ONE signal the host splash renders on
 }
-// Once a task has shown, Continue stays: Cancel sends the model's task back to idle (useRunnerModels' IDLE), and the
-// group rendered only while a task ran — the splash stood with no button for good (docgen's real window, 2026-11-08).
-const sawTask = ref(false);
-watch(shownTask, (tk) => {
-  if (tk?.state) sawTask.value = true;
-}, { immediate: true });
 // the app's help page for a model that won't load (docs/troubleshooting.md in every family app)
 const HELP_PAGE = "troubleshooting";
 const hasHelp = computed(() => !!helpConfig.hasDoc(HELP_PAGE));
@@ -66,7 +59,7 @@ function openTroubleshooting() {
 </script>
 
 <template>
-  <div v-if="engineTask || warmTask?.state || sawTask" class="lu-bootload">
+  <div v-if="warmModelId" class="lu-bootload">
     <DownloadBar v-if="engineTask" class="lu-bootload__bar" :task="engineTask" :title="engineTitle || t('kit.bootLoad.engineTitle')" />
     <DownloadBar v-else-if="warmTask?.state" class="lu-bootload__bar" :task="warmTask" :title="warmTitle" />
     <slot v-if="shownTask?.state === 'error'" name="failed" :task="shownTask" :model-id="warmModelId">

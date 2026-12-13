@@ -28,7 +28,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { makeCacheRouter, samePath } from "../src/llm/cache_api.js";
-import { resolveCacheRoots } from "../src/llm/install.js";
+import { resolveCacheRoots, siblingCacheWithModels } from "../src/llm/install.js";
 import * as stores from "../src/llm/stores.js";
 import { makeDiskRouter } from "../src/platform/disk_api.js";
 import { createServer } from "../src/platform/server.js";
@@ -158,6 +158,29 @@ test("your_own_cache_is_never_offered_to_you", () => {
   mkdirSync(mine, { recursive: true });
   cacheRegistry.register("Mine", mine, join(tmp, "mine"));
   expect(cacheRegistry.discover(mine)).toEqual([]);
+});
+
+test("startup ranks sibling caches by finished model count, then by bytes", () => {
+  familyHome();
+  const mine = p("mine");
+  const first = p("first", "ai-cache");
+  const second = p("second", "ai-cache");
+  const addModelFile = (root, repo, file, size) => {
+    const snapshot = join(root, "hf", `models--test--${repo}`, "snapshots", "sha");
+    mkdirSync(snapshot, { recursive: true });
+    writeFileSync(join(snapshot, file), Buffer.alloc(size));
+  };
+  addModelFile(first, "one", "model.gguf", 1);
+  addModelFile(first, "two", "model.gguf", 1);
+  addModelFile(second, "one", "model.gguf", 80);
+  addModelFile(second, "two", "model.gguf.part", 200);
+  cacheRegistry.register("First", first, p("first"));
+  cacheRegistry.register("Second", second, p("second"));
+  expect(siblingCacheWithModels(mine)).toBe(first);
+  addModelFile(second, "two", "model.gguf", 80);
+  expect(siblingCacheWithModels(mine)).toBe(second);
+  addModelFile(p("mine", "ai-cache"), "own", "model.gguf", 1);
+  expect(siblingCacheWithModels(mine)).toBe("");
 });
 
 test("the_owner_of_a_shared_cache_learns_who_else_uses_it", () => {

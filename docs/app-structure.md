@@ -929,7 +929,7 @@ reads as "no AI" and gets nagged.
 **The boot splash + warm start** (2026-08-04, born from a real divergence): the splash
 PAGE is per-app — the brand plate, where the load group sits on it — but everything
 INSIDE the load group is the kit's `<BootModelLoad />` (engine bar → model bar **titled
-with the model name**, one Continue, auto-dismiss on resident), driven by the kit's
+with the model name**, Continue from the first warm-up paint, auto-dismiss on resident), driven by the kit's
 `startWarmOnBoot()` which the app's boot file **awaits** — Quasar mounts after its boot files
 (JW's `src/boot/jw.js` is the donor; pass `skip` for boots that must never warm, e.g. JW's bench). The app's overlay
 `v-if`s on the kit's `warmModelId`. `index.html`'s static pre-JS layer shows the SAME

@@ -470,29 +470,55 @@ export function otherAppsUsing(root) {
   return out;
 }
 
-/**
- * Every cache root this box knows about except the excluded ones, summarized.
- *
- * `exclude` takes one path or several — a caller normally excludes BOTH the cache in use and
- * its own private one, because it presents "keep my own" itself. Passing only the current
- * root listed the app's own cache twice the moment it started sharing (seen live,
- * 2026-08-03): the registry still held its own row from boot. Roots are de-duplicated, so
- * two apps sharing one cache offer it once.
- */
-export function discover(exclude = null) {
+function* knownCaches(exclude) {
   let excluded;
   if (exclude === null || exclude === undefined) excluded = new Set();
   else if (typeof exclude === "string") excluded = new Set([pyPath(exclude)]);
   else excluded = new Set([...exclude].filter((p) => p).map((p) => pyPath(p)));
-  const out = [];
   const seen = new Set(excluded);
   for (const e of read()) {
     const root = pyPath(e.cacheRoot);
     if (seen.has(root)) continue;
     seen.add(root);
-    out.push({ ...summarize(root), product: get(e, "product", ""), lastSeen: get(e, "lastSeen", "") });
+    yield { root, product: get(e, "product", ""), lastSeen: get(e, "lastSeen", "") };
   }
   const shared = pyPath(self.defaultSharedCache());
-  if (!seen.has(shared) && isDir(shared)) out.push({ ...summarize(shared), product: "", lastSeen: "" });
-  return out;
+  if (!seen.has(shared) && isDir(shared)) yield { root: shared, product: "", lastSeen: "" };
+}
+
+/** Startup chooses the most finished model repos, then the most bytes on a tie. */
+export function bestCacheWithModels(exclude) {
+  let mostModels = 0;
+  let finalists = [];
+  for (const { root } of knownCaches(exclude)) {
+    const modelCount = Array.from(cachedModelRepos(root)).length;
+    if (modelCount === 0 || modelCount < mostModels) continue;
+    if (modelCount > mostModels) {
+      mostModels = modelCount;
+      finalists = [];
+    }
+    finalists.push(root);
+  }
+  const [first, ...others] = finalists;
+  if (!others.length) return first ?? "";
+
+  // Only tied finalists need a recursive byte count. Equal counts keep registry order.
+  let best = first;
+  let mostBytes = walkBytes(first);
+  for (const root of others) {
+    const bytes = walkBytes(root);
+    if (bytes <= mostBytes) continue;
+    best = root;
+    mostBytes = bytes;
+  }
+  return best;
+}
+
+/**
+ * Every known cache except the excluded paths, with its full inventory for Quick Setup.
+ * The caller can exclude both the cache in use and the app's own cache. Each root appears
+ * once even when multiple apps share it.
+ */
+export function discover(exclude = null) {
+  return Array.from(knownCaches(exclude), ({ root, product, lastSeen }) => ({ ...summarize(root), product, lastSeen }));
 }

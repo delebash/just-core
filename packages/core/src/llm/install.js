@@ -349,15 +349,7 @@ export function siblingCacheWithModels(dataDir) {
   const own = joinPath(dataDir, "ai-cache");
   try {
     if (cacheRegistry.hasModels(own)) return "";
-    const found = cacheRegistry.discover([own]).filter((o) => o.exists && o.models?.length);
-    if (!found.length) return "";
-    let best = found[0];
-    for (const o of found.slice(1)) {
-      const k = [o.models.length, o.bytes || 0];
-      const b = [best.models.length, best.bytes || 0];
-      if (k[0] > b[0] || (k[0] === b[0] && k[1] > b[1])) best = o;
-    }
-    return String(best.root);
+    return cacheRegistry.bestCacheWithModels(own);
   } catch (e) {
     log.warning("engine cache: could not read the family registry", e);
     return "";

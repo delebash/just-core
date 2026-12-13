@@ -2237,6 +2237,18 @@ review):
   check and 1 ms for the early exit, with model warm-up skipped. Quick Setup still requests the
   full inventory on demand. Its live cache endpoint returned 30 models, 2 engine builds, and
   617,680,472,116 bytes after the change. — *code + live, 2026-12-08*.
+- The sibling-cache fallback still inventoried every discovered cache on a first start with
+  neither a saved choice nor a finished local model. It now counts finished model repos, then
+  walks files for byte totals only when the leading caches tie. With one eligible cache holding
+  32 finished repos, the old discovery took 11.24 s and startup selection took 43 ms on this
+  Windows workspace. Both selected JustWrite’s cache. Quick Setup still has the full inventory.
+- The warm-up splash could cover the app with no Continue button while `retryLoad` checked the
+  engine. `BootModelLoad` now shows Continue whenever `warmModelId` is set, including before
+  a progress task exists. Warm-up starts the same `retryLoad` action directly so the first
+  engine status request precedes the full catalog refresh. The five desktop apps and the
+  template use this shared control. In built browser runs with the engine status response
+  held for five seconds, Continue was usable within 0.9 s in JustVoice and within 0.3 s in
+  JustDirect, Just House Paint, and JustWrite. — *code + mounted and browser tests, 2026-12-12*.
 - An app sharing a sibling's cache records that root in the registry too, so the in-use cache is
   named by the first OTHER install recorded against it (`cache_registry.product_of`, excluding this
   data dir) → `GET /v1/ai/engine-cache` `current.product` when shared. The setup offers the in-use

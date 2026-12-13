@@ -6,7 +6,7 @@
 //   1. read the warmDefaultOnStartup toggle (GET /v1/ai/engine-config),
 //   2. resolve the default LOCAL chat model (empty ⇒ the default isn't a local model
 //      ⇒ no-op — a cloud-default user never triggers a load OR an engine install),
-//   3. useRunnerModels().retryLoad — engine check → install-if-missing → load.
+//   3. retryLoad — engine check → install-if-missing → load.
 // `warmModelId` is the ONE signal a host splash renders on; <BootModelLoad /> shows
 // the shared engine + load DownloadBars for it and clears it when the model goes
 // resident (or the user continues). Call this BEFORE app.mount() so the host splash
@@ -15,7 +15,7 @@
 
 import { ref } from "vue";
 import { request } from "../client.js";
-import { useRunnerModels } from "../composables/useRunnerModels.js";
+import { retryLoad } from "../composables/useRunnerModels.js";
 import { useModelApply } from "./modelApply.js";
 import { llmUiCapabilities } from "../installLlmUi.js";
 
@@ -44,7 +44,8 @@ export async function startWarmOnBoot({ skip } = {}) {
     //    check + install-if-missing + load all live inside retryLoad. Fire-and-
     //    forget: the runner-models singleton drives the bars from here.
     warmModelId.value = modelId;
-    useRunnerModels().retryLoad(modelId);
+    // Start the engine check without triggering the full catalog refresh first.
+    retryLoad(modelId);
   } catch {
     // best-effort — the on-demand load on first use still covers a miss
     warmModelId.value = "";
