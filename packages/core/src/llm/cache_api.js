@@ -27,6 +27,7 @@ import { model, opt, T } from "../platform/models.js";
 import { IS_WIN, RuntimeError } from "../platform/py.js";
 import { input } from "../platform/server.js";
 import * as cacheRegistry from "../runner/cache_registry.js";
+import { workspaceCaches } from "../runner/workspace_cache.js";
 import * as stores from "./stores.js";
 
 export const CacheOption = T.Object({
@@ -85,7 +86,7 @@ export function pyIsAbsolute(p) {
 
 /** Build the engine-cache router. `dataDir` is what makes "my own cache" a knowable path —
  * the runner service is app-agnostic and cannot answer that. */
-export function makeCacheRouter(dataDir = null, product = "") {
+export function makeCacheRouter(dataDir = null, product = "", sourceRoot = null) {
   const own = dataDir ? cacheRegistry.pyPath(join(String(dataDir), "ai-cache")) : null;
 
   const app = new Hono();
@@ -101,7 +102,7 @@ export function makeCacheRouter(dataDir = null, product = "") {
     // Exclude the app's OWN root as well as the one in use: this function offers "keep my
     // own" explicitly below, and the registry still carries this app's own row from boot
     // — passing only `root` listed it twice once we shared.
-    const options = cacheRegistry.discover([root, own]).map((o) => model(CacheOption, o));
+    const options = cacheRegistry.discover([root, own], workspaceCaches(dataDir, sourceRoot)).map((o) => model(CacheOption, o));
     const shared = !!(own && !samePath(root, own));
     if (shared) {
       // Always offer the way back. It is listed even when empty: "my own cache" is a real
@@ -147,7 +148,8 @@ export function makeCacheRouter(dataDir = null, product = "") {
       }
       if (own && samePath(path, own)) chosen = ""; // "my own cache" is stored as the absence of a choice
     }
-    stores.getRunnerConfigStore().setCacheRoot(chosen);
+    const owner = chosen ? workspaceCaches(dataDir, sourceRoot).find((cache) => samePath(cache.root, chosen))?.owner : "";
+    stores.getRunnerConfigStore().setCacheRoot(chosen, owner);
 
     const [cache, runtime] = await deps.resolveCacheRoots(dataDir, null, chosen);
     let applied = false;

@@ -5,9 +5,9 @@
 answer a question, before measuring, before briefing an agent. Then grep `docs/plans` for
 anything newer. This repo's register holds the shared AI stack's facts (the kit, the shared
 server, llama.cpp, the memory arbiter); each app's own register holds its domain:
-[JustVoice](../../../JustVioce/docs/dev/RESEARCH.md) ·
-[JustWrite](../../../justwrite-app/docs/dev/RESEARCH.md) ·
-[docgen](../../../just_ai_i18n_docgen/docs/dev/RESEARCH.md).
+[JustVoice](../../../just-voice/docs/dev/RESEARCH.md) ·
+[JustWrite](../../../just-write/docs/dev/RESEARCH.md) ·
+[docgen](../../../just-ai-i18n-docgen/docs/dev/RESEARCH.md).
 
 ## The rule (family-wide, decided 2026-10-04)
 
@@ -250,7 +250,7 @@ What a speech model costs, measured, is in JustVoice's register §2.
 ## 2 · The family stack: Electron, Node, phones
 
 **Records:** JustVoice's
-[`2026-10-05-electron-node-study.md`](../../../JustVioce/docs/plans/2026-10-05-electron-node-study.md)
+[`2026-10-05-electron-node-study.md`](../../../just-voice/docs/plans/2026-10-05-electron-node-study.md)
 (the study — direction decided 2026-10-05: Electron + a Node server, Tauri and Python go, the
 whole family; tracked in JustVoice's TASKS). JustVoice's own facts are in its register §6.
 Agent findings were checked against code or upstream pages on 2026-10-05 by the agents; the
@@ -315,7 +315,7 @@ ones this session re-checked are marked ✓ in the study.
 
 **The step-0 spikes** (*measured 2026-10-07*, Windows 11, Electron 44.7.0 and 45.0.0-alpha.16 —
 the same on both; JustVoice's
-[`2026-10-07-electron-node-plan.md`](../../../JustVioce/docs/plans/2026-10-07-electron-node-plan.md)
+[`2026-10-07-electron-node-plan.md`](../../../just-voice/docs/plans/2026-10-07-electron-node-plan.md)
 §1):
 
 - On 2026-10-07 npm had only alphas of Electron 45 (45.0.0-alpha.16, no beta), against its
@@ -2334,6 +2334,13 @@ review):
   check and 1 ms for the early exit, with model warm-up skipped. Quick Setup still requests the
   full inventory on demand. Its live cache endpoint returned 30 models, 2 engine builds, and
   617,680,472,116 bytes after the change. — *code + live, 2026-12-08*.
+- **A renamed checkout stranded its shared cache** (2026-12-12). Four development apps had
+  saved the old JustWrite cache path in `runner_setting.cache_root`. JustDirect's startup log
+  showed it downloading llama.cpp into that path after the checkout moved. The resolver now
+  discovers sibling caches from their server manifests and records the server package name for
+  a selected checkout cache. It repairs a legacy default-shaped path when the previous checkout
+  is gone and one sibling matches. Test fixtures cover a recreated old cache directory, another
+  rename to an arbitrary folder, and explicit private and custom cache choices.
 - The sibling-cache fallback still inventoried every discovered cache on a first start with
   neither a saved choice nor a finished local model. It now counts finished model repos, then
   walks files for byte totals only when the leading caches tie. With one eligible cache holding

@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: MIT
 // A family app's website: its user docs into Starlight's docs collection (src/content/docs/docs/, gitignored). The
 // kit's (just-core/website/scripts/sync-docs.js) — every site copies it as it is (the family guard checks); the
-// site's package.json `justSite` names its app: { appRepo: "owner/name", appDir: "../<app's folder>" }. From
+// site's package.json `justSite` names its app by GitHub repository. From
 // justwrite-website's scripts/sync-docs.mjs (MIT — the kit's NOTICE.md).
 //
 //   node scripts/sync-docs.js --from local
-//     Copies <appDir>/docs (the app's repo beside the site). With --silent-if-missing, no such folder is no error.
+//     Copies docs from the app beside the site or from JUST_SITE_APP_DIR. --silent-if-missing skips a missing checkout.
 //
 //   node scripts/sync-docs.js --from release [--tag v0.2.0]
 //     The docs of a release of the app (the latest by default; --tag pins one): its docs.tar.gz, which the app's
@@ -33,10 +33,36 @@ const TARGET = resolve(ROOT, "src/content/docs/docs");
 const TOC_TARGET = resolve(ROOT, "src/data/docs-toc.json");
 const site = JSON.parse(await readFile(resolve(ROOT, "package.json"), "utf8")).justSite ?? {};
 const APP_REPO = site.appRepo;
-const LOCAL_APP = resolve(ROOT, site.appDir ?? "..", "docs");
 if (!APP_REPO) {
   console.error('sync-docs: package.json has no justSite.appRepo ("owner/name" of the app whose docs this site shows)');
   process.exit(1);
+}
+
+async function localDocs() {
+  const configured = process.env.JUST_SITE_APP_DIR || site.appDir;
+  if (configured) return resolve(ROOT, configured, "docs");
+  const parent = dirname(ROOT);
+  const expected = join(parent, basename(APP_REPO), "docs");
+  if (await exists(expected)) return expected;
+
+  // The repository identity is in the app's manifest and survives a local folder rename.
+  const repoUrl = `https://github.com/${APP_REPO}`.toLowerCase();
+  const matches = [];
+  for (const entry of await readdir(parent, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const root = join(parent, entry.name);
+    try {
+      const { repository } = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
+      const url = typeof repository === "string" ? repository : repository?.url;
+      if (url?.replace(/\.git$/, "").toLowerCase() === repoUrl && await exists(join(root, "docs"))) {
+        matches.push(join(root, "docs"));
+      }
+    } catch {
+      // A neighboring directory can be unrelated or unreadable.
+    }
+  }
+  if (matches.length > 1) throw new Error(`multiple checkouts of ${APP_REPO}; set JUST_SITE_APP_DIR`);
+  return matches[0] ?? expected;
 }
 
 // The links' absolute base: the Astro config's `base`. Relative forms break under GitHub Pages' trailing slashes
@@ -126,15 +152,16 @@ async function syncFromDir(dir) {
 }
 
 async function fromLocal() {
-  if (!(await exists(LOCAL_APP))) {
+  const source = await localDocs();
+  if (!(await exists(source))) {
     if (SILENT_IF_MISSING) {
-      console.log(`sync-docs: ${LOCAL_APP} not found — skipped (--silent-if-missing).`);
+      console.log(`sync-docs: ${source} not found — skipped (--silent-if-missing).`);
       return [];
     }
-    throw new Error(`no app docs at ${LOCAL_APP}: clone ${APP_REPO} beside this repo, or use --from release`);
+    throw new Error(`no app docs at ${source}: clone ${APP_REPO} beside this repo, or use --from release`);
   }
-  console.log(`sync-docs: copying from ${LOCAL_APP}`);
-  return syncFromDir(LOCAL_APP);
+  console.log(`sync-docs: copying from ${source}`);
+  return syncFromDir(source);
 }
 
 // staged in the repo, not os.tmpdir(): on Windows that can carry a \\?\ prefix a spawned tar can't take as its cwd

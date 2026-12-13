@@ -91,7 +91,7 @@ read the subject's section of `docs/dev/RESEARCH.md`** (the family rule, 2026-10
 | Open work — the tracker for this repo (kit + shared server) | `docs/dev/TASKS.md`; unscheduled ideas in `docs/dev/IDEAS.md` |
 | Model verdicts, licensing, measured serving numbers | `docs/dev/model-research.md` · `docs/dev/serving-design.md` |
 | The routing/preset model | `docs/feature-model-system.md` |
-| App-side open work | `../justwrite-app/docs/dev/TASKS.md` · `../JustVioce/docs/dev/TASKS.md` · `../just_ai_i18n_docgen/docs/dev/TASKS.md` |
+| App-side open work | `../just-write/docs/dev/TASKS.md` · `../just-voice/docs/dev/TASKS.md` · `../just-ai-i18n-docgen/docs/dev/TASKS.md` |
 | Per-task history and evidence | `docs/plans/*`; closed history in `docs/plans/archive/` |
 
 Read branch and working-tree state from git, never from a doc.

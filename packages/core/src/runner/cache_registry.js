@@ -30,6 +30,7 @@ import { getLogger } from "../platform/log.js";
 import { IS_WIN, isJsonObject, pySorted, SYS_PLATFORM } from "../platform/py.js";
 import { pyJson } from "../platform/pyjson.js";
 import * as self from "./cache_registry.js";
+import { relocatedWorkspaceCache } from "./workspace_cache.js";
 
 const log = getLogger("llm_runner.runner.cache_registry");
 
@@ -470,27 +471,35 @@ export function otherAppsUsing(root) {
   return out;
 }
 
-function* knownCaches(exclude) {
+function* knownCaches(exclude, workspace = []) {
   let excluded;
   if (exclude === null || exclude === undefined) excluded = new Set();
   else if (typeof exclude === "string") excluded = new Set([pyPath(exclude)]);
   else excluded = new Set([...exclude].filter((p) => p).map((p) => pyPath(p)));
   const seen = new Set(excluded);
   for (const e of read()) {
-    const root = pyPath(e.cacheRoot);
+    const saved = pyPath(e.cacheRoot);
+    const moved = workspace.length ? relocatedWorkspaceCache(saved, "", workspace) : null;
+    const root = moved ? pyPath(moved.root) : saved;
     if (seen.has(root)) continue;
     seen.add(root);
-    yield { root, product: get(e, "product", ""), lastSeen: get(e, "lastSeen", "") };
+    yield { root, product: moved?.product ?? get(e, "product", ""), lastSeen: get(e, "lastSeen", "") };
+  }
+  for (const entry of workspace) {
+    const root = pyPath(entry.root);
+    if (seen.has(root)) continue;
+    seen.add(root);
+    yield { ...entry, root };
   }
   const shared = pyPath(self.defaultSharedCache());
   if (!seen.has(shared) && isDir(shared)) yield { root: shared, product: "", lastSeen: "" };
 }
 
 /** Startup chooses the most finished model repos, then the most bytes on a tie. */
-export function bestCacheWithModels(exclude) {
+export function bestCacheWithModels(exclude, workspace) {
   let mostModels = 0;
   let finalists = [];
-  for (const { root } of knownCaches(exclude)) {
+  for (const { root } of knownCaches(exclude, workspace)) {
     const modelCount = Array.from(cachedModelRepos(root)).length;
     if (modelCount === 0 || modelCount < mostModels) continue;
     if (modelCount > mostModels) {
@@ -519,6 +528,6 @@ export function bestCacheWithModels(exclude) {
  * The caller can exclude both the cache in use and the app's own cache. Each root appears
  * once even when multiple apps share it.
  */
-export function discover(exclude = null) {
-  return Array.from(knownCaches(exclude), ({ root, product, lastSeen }) => ({ ...summarize(root), product, lastSeen }));
+export function discover(exclude = null, workspace) {
+  return Array.from(knownCaches(exclude, workspace), ({ root, product, lastSeen }) => ({ ...summarize(root), product, lastSeen }));
 }

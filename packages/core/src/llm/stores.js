@@ -1094,8 +1094,15 @@ export class RunnerConfigStore {
 
   /** Point this app at a cache root ("" = back to its own). Records the CHOICE only — no
    * files move, so the previous cache stays exactly where it is. */
-  setCacheRoot(root) {
-    this.setSetting("cache_root", strip(root || ""));
+  setCacheRoot(root, owner = "") {
+    db.session().tx(() => {
+      this.setSetting("cache_root", strip(root || ""));
+      if (owner || this.getCacheOwner()) this.setSetting("cache_workspace_owner", owner);
+    });
+  }
+
+  getCacheOwner() {
+    return this.getSetting("cache_workspace_owner") || "";
   }
 
   /** One runner_setting's stored value, or null when none is stored. */

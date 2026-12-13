@@ -54,11 +54,11 @@
 // better-sqlite3 is synchronous and a transaction never spans an await, so the JS can't hit
 // that, but a real host hands installLlm a file, so the test does too. Foreign keys OFF, as
 // Python's sqlite3 opens a file.
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { installLlm } from "../src/llm/install.js";
+import { installLlm, wireRunnerCatalog } from "../src/llm/install.js";
 import { FeatureCatalogEntry } from "../src/llm/routing_api.js";
 import * as seed from "../src/llm/seed.js";
 import { seedLlm } from "../src/llm/seed.js";
@@ -113,6 +113,62 @@ async function mountedApp(opts = {}) {
 }
 
 const get = (app, url) => app.request(url, { method: "GET" });
+
+function cacheCheckout(name, owner, withModel = false) {
+  const checkout = join(tmp, "workspace", name);
+  mkdirSync(join(checkout, "server"), { recursive: true });
+  writeFileSync(join(checkout, "server", "package.json"), JSON.stringify({
+    name: owner,
+    dependencies: { "@delebash/core": "workspace" },
+  }));
+  const root = join(checkout, "data", "ai-cache");
+  if (withModel) {
+    const snapshot = join(root, "hf", "models--example--test", "snapshots", "test");
+    mkdirSync(snapshot, { recursive: true });
+    writeFileSync(join(snapshot, "fixture"), "cached");
+  }
+  return { checkout, root };
+}
+
+test("a saved shared cache follows its checkout even if the old folder was recreated", async () => {
+  const { checkout: sourceRoot } = cacheCheckout("consumer", "consumer-server");
+  const { checkout, root } = cacheCheckout("family-owner", "familyowner-server", true);
+  const old = join(tmp, "workspace", "familyowner-app", "data", "ai-cache");
+  mkdirSync(old, { recursive: true });
+  const dataDir = join(tmp, "custom-data");
+  await mountedApp({ dataDir, sourceRoot, runnerCatalog: false });
+  const store = stores.getRunnerConfigStore();
+  store.setCacheRoot(old);
+
+  wireRunnerCatalog(dataDir, { sourceRoot });
+  expect(lifecycle.getService().cacheRoot).toBe(root);
+  expect(store.getCacheRoot()).toBe(root);
+  expect(store.getCacheOwner()).toBe("familyowner-server");
+
+  const renamed = join(tmp, "workspace", "any-other-folder-name");
+  renameSync(checkout, renamed);
+  wireRunnerCatalog(dataDir, { sourceRoot });
+  expect(lifecycle.getService().cacheRoot).toBe(join(renamed, "data", "ai-cache"));
+  expect(lifecycle.getService().runtimeRoot).toBe(join(dataDir, "ai-runtime"));
+});
+
+test("a fresh checkout finds the shared cache, and explicit private or custom paths take precedence", async () => {
+  const { checkout: sourceRoot, root: own } = cacheCheckout("consumer", "consumer-server");
+  const { root: shared } = cacheCheckout("unrelated-folder-name", "family-owner-server", true);
+  const dataDir = join(sourceRoot, "data");
+  await mountedApp({ dataDir, sourceRoot });
+  expect(lifecycle.getService().cacheRoot).toBe(shared);
+
+  const store = stores.getRunnerConfigStore();
+  store.setCacheRoot("");
+  wireRunnerCatalog(dataDir, { sourceRoot });
+  expect(lifecycle.getService().cacheRoot).toBe(own);
+
+  const custom = join(tmp, "external-cache");
+  store.setCacheRoot(custom);
+  wireRunnerCatalog(dataDir, { sourceRoot });
+  expect(lifecycle.getService().cacheRoot).toBe(custom);
+});
 
 /** A host catalog row (every app seeds its own since decision ④). */
 const hostRow = (fields) => ({

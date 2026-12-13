@@ -349,8 +349,10 @@ the install directory** (packaged: beside the exe; a checkout: `<repo>/data`) �
 at `%LOCALAPPDATA%\<App>\dataroot.txt`. Chromium's own files and the window position live under the
 root (`<root>/electron`).
 
-The dev data folder `<repo>/data` is gitignored, and **excluded from Quasar's dev watcher** (`build.extendViteConf` adds `'**/data/**'` to `server.watch.ignored`):
-Chromium keeps its files there locked and the watcher fails on them (EBUSY).
+The dev data folder `<repo>/data` is gitignored and **excluded from Quasar's dev watcher** by
+`configureRendererVite`. Chromium keeps its files there locked and the watcher can fail on them
+(EBUSY). The same shared defaults exclude the server, e2e fixtures, build output, and standalone
+tools. The dev watcher still monitors renderer source and imported kit sources for hot reload.
 
 ### Q.9 · Commands
 
@@ -387,7 +389,7 @@ Chromium keeps its files there locked and the watcher fails on them (EBUSY).
 - **the layout** (Q.1–Q.8): `"type": "module"`, `allowScripts` and `"workspaces": ["server"]` in the
   root; `scripts/node24.js` running `src-electron`'s Electron as Node;
   `quasar.config.js` has hash routing, `bundler: 'builder'`, `extendElectronPackageJson`,
-  `--install-links`, the `**/data/**` watch ignore and the `npm_config_allow_scripts` delete;
+  `--install-links`, the shared renderer Vite configuration and the `npm_config_allow_scripts` delete;
   `src-electron/package.json` pins `electron` exactly, depends on the server package and has
   `allowScripts` (so does `src-capacitor/package.json` where it exists); `index.html` has a CSP
   `<meta>` whose `connect-src` allows `http:`; `biome.json`; `postcss.config.js` running the
@@ -517,9 +519,12 @@ getting this wrong is the #1 confusion) — §Q.9.
 
 ## 3 · quasar.config.js — the kit consumption contract
 
-The kit's UI is consumed as SOURCE from the sibling checkout — no publish step exists. The
-template's `quasar.config.js` is the reference (§Q wins); this is the part every app carries — an
-app adds the `@renderer` alias with its tests (§14) and sets its registered dev ports (§1):
+The kit's UI is consumed as source from the sibling checkout. The template's
+`quasar.config.js` calls `configureRendererVite` from `scripts/lib/renderer-config.js`, as every
+app does. The helper sets the shared peer dependency resolution, watcher ignores, filesystem
+allowlist, and bundled licence output. Apps set their own ports (§1) and can add paths to the
+allowlist or the ignore list if their renderer needs it. The template's `vitest.config.js` uses
+`rendererUnitTestConfig` from the same module to keep tests and builds on the same peer versions.
 
 ```js
 build: {
@@ -528,16 +533,7 @@ build: {
     '@delebash/ui': path.join(kitUi, 'src'),   // kitUi: the sibling ../just-core/packages/ui
   },
   extendViteConf (viteConf) {
-    // ONE copy of every peer the kit imports, from this app's node_modules — Vue's
-    // provide/inject and reactivity break with two.
-    viteConf.resolve.dedupe = [ ...(viteConf.resolve.dedupe || []),
-      'vue', 'quasar', '@floating-ui/dom', 'pinia', 'vue-router', 'vue-i18n', 'marked',
-      '@vueuse/core' ]   // + 'qrcode' where the app has it
-    // The dev server reads the repo and the kit's UI. WATCH IGNORES are part of the contract:
-    // the root is the repo, so the big non-frontend trees are never watched (JV measured
-    // 500 ms → 6.2 s to first HTML without them; data/ also fails with EBUSY, §Q.8).
-    viteConf.server.fs = { allow: [ root, kitUi ] }
-    viteConf.server.watch = { ignored: [ '**/server/**', '**/data/**', '**/dist/**' ] }
+    configureRendererVite(viteConf, { root, kitUi })
   },
 },
 devServer: { host: '127.0.0.1', port: 1430, strictPort: true, hmr: { port: 1431 }, open: false },

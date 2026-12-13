@@ -24,6 +24,7 @@ import * as cacheRegistry from "../runner/cache_registry.js";
 import * as hardware from "../runner/hardware.js";
 import * as lifecycle from "#runner/lifecycle";
 import * as runnerModels from "../runner/models.js";
+import { relocatedWorkspaceCache, sameCachePath, workspaceCaches } from "../runner/workspace_cache.js";
 import { background } from "../platform/asyncutil.js";
 import { getLogger } from "../platform/log.js";
 import { pyStr } from "../platform/py.js";
@@ -82,7 +83,7 @@ export const _currentHwKey = currentHwKey;
 export const _currentClassKey = currentClassKey;
 
 /** Every router the stack serves — the app-bound half of installLlm. */
-export function mountLlmRouters(app, { featurePrompts, config, allowKeyReveal, dataDir = null, product = "" }) {
+export function mountLlmRouters(app, { featurePrompts, config, allowKeyReveal, dataDir = null, sourceRoot = null, product = "" }) {
   app.route("/", api.router());
   // allowKeyReveal threads the host's opt-in to the key/reveal route: the host must guard
   // mutating /v1 with an origin check to enable it.
@@ -106,7 +107,7 @@ export function mountLlmRouters(app, { featurePrompts, config, allowKeyReveal, d
   app.route("/", makeKnobCatalogRouter(stores.listKnobCatalog));
   app.route("/", makeTestSamplesRouter(stores.getTestSampleStore));
   // Where the engine + models are cached — offered as a CHOICE (cache_api's header).
-  app.route("/", makeCacheRouter(dataDir, product));
+  app.route("/", makeCacheRouter(dataDir, product, sourceRoot));
 
   const stopRunnerBestEffort = async () => {
     // Full runner teardown on a reset: unload every child + clear the VRAM ledger. A
@@ -257,6 +258,7 @@ export async function installLlm(
     preferLocalFeatures = null,
     runnerCatalog = true,
     dataDir = null,
+    sourceRoot = null,
     cacheRoot = null,
     product = "",
     allowKeyReveal = false,
@@ -297,14 +299,14 @@ export async function installLlm(
     hwKeyFn: currentHwKey,
   });
   // 5. mount every LLM router (skipped for the headless boot).
-  if (app) mountLlmRouters(app, { featurePrompts, config, allowKeyReveal, dataDir, product });
+  if (app) mountLlmRouters(app, { featurePrompts, config, allowKeyReveal, dataDir, sourceRoot, product });
   // 6. point the bundled runner's catalog/switches at the shared DB.
   if (runnerCatalog) {
     // the AI model's memory refusal names the speech models loaded (the app's list, else the kit's audio.cpp's own)
     const speechModels =
       speechModelsFn ??
       (runtimes.includes("audiocpp") ? () => (getRuntimeService("audiocpp")?.loaded() ?? []).map((l) => ({ id: l.modelId, placement: l.placement })) : null);
-    wireRunnerCatalog(dataDir, { cacheRoot, product, speechModelsFn: speechModels, runtimes, onnx, runtimeExeOverrides, runtimeSpeech });
+    wireRunnerCatalog(dataDir, { cacheRoot, sourceRoot, product, speechModelsFn: speechModels, runtimes, onnx, runtimeExeOverrides, runtimeSpeech });
     // Seed-vs-file self-heal: re-derive catalog facts from ALREADY-DOWNLOADED GGUFs whose
     // rows never got the identify pass. A background task — boot never waits on file reads.
     background(
@@ -350,11 +352,11 @@ function joinPath(a, b) {
  * Another family app's cache that holds finished models, when this app's own holds none —
  * the most models, then the most bytes; "" when there is none.
  */
-export function siblingCacheWithModels(dataDir) {
+export function siblingCacheWithModels(dataDir, workspace = workspaceCaches(dataDir)) {
   const own = joinPath(dataDir, "ai-cache");
   try {
     if (cacheRegistry.hasModels(own)) return "";
-    return cacheRegistry.bestCacheWithModels(own);
+    return cacheRegistry.bestCacheWithModels(own, workspace);
   } catch (e) {
     log.warning("engine cache: could not read the family registry", e);
     return "";
@@ -364,7 +366,7 @@ export function siblingCacheWithModels(dataDir) {
 /** Point the bundled runner at the shared DB: catalog, switches, config, the cache. */
 export function wireRunnerCatalog(
   dataDir = null,
-  { cacheRoot = null, product = "", speechModelsFn = null, runtimes = [], onnx = null, runtimeExeOverrides = {}, runtimeSpeech = {} } = {},
+  { cacheRoot = null, sourceRoot = null, product = "", speechModelsFn = null, runtimes = [], onnx = null, runtimeExeOverrides = {}, runtimeSpeech = {} } = {},
 ) {
   const catalogFn = () =>
     stores
@@ -423,30 +425,32 @@ export function wireRunnerCatalog(
   // The user's stored choice of cache. Best-effort: a DB that can't answer must not stop a
   // boot — fall back to own.
   let stored = "";
-  let chosen = true;
   try {
-    stored = stores.getRunnerConfigStore().getCacheRoot();
-    chosen = stores.getRunnerConfigStore().cacheRootChosen();
-  } catch {
-    stored = "";
-    chosen = true;
-  }
-  // Nothing ever chosen (a fresh or reset database) and this app's own cache holds no
-  // models: share a sibling app's that does, and save the choice (decided 2026-10-06: no
-  // choice saved and a sibling's cache holds models → use it and save the choice; "and this
-  // app's own cache holds none" was the implementer's, kept by the user's word on 2026-10-13 —
-  // the narrowings review K5).
-  if (!cacheRoot && !chosen && dataDir) {
-    const sibling = siblingCacheWithModels(dataDir);
-    if (sibling) {
-      stored = sibling;
-      try {
-        stores.getRunnerConfigStore().setCacheRoot(sibling);
-      } catch (e) {
-        log.warning("engine cache: could not save the shared choice", e);
+    const store = stores.getRunnerConfigStore();
+    stored = store.getCacheRoot();
+    const chosen = store.cacheRootChosen();
+    if (!cacheRoot && dataDir && (stored || !chosen)) {
+      const workspace = workspaceCaches(dataDir, sourceRoot);
+      const owner = store.getCacheOwner();
+      const relocated = stored && relocatedWorkspaceCache(stored, owner, workspace);
+      const sibling = !chosen && siblingCacheWithModels(dataDir, workspace);
+      const next = relocated?.root || sibling;
+      if (next) {
+        const previous = stored;
+        stored = sameCachePath(next, joinPath(dataDir, "ai-cache")) ? "" : next;
+        const nextOwner = stored ? relocated?.owner || workspace.find((cache) => sameCachePath(cache.root, next))?.owner : "";
+        if (stored !== previous || (nextOwner || "") !== owner) {
+          try {
+            store.setCacheRoot(stored, nextOwner);
+          } catch (e) {
+            log.warning("engine cache: could not save the shared choice", e);
+          }
+          log.info(`engine cache: using ${next}`);
+        }
       }
-      log.info(`engine cache: none chosen and this app's own holds no models — sharing ${sibling}, which does`);
     }
+  } catch {
+    // Cache discovery is best-effort. Keep any choice the store already returned.
   }
   const [resolvedCache, runtimeRoot, shared] = resolveCacheRoots(dataDir, cacheRoot, stored);
   if (shared) log.info(`engine cache SHARED at ${resolvedCache} (this app's generated state stays in ${runtimeRoot})`);

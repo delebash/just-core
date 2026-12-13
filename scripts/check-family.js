@@ -38,6 +38,7 @@ import { fileURLToPath } from "node:url";
 import { checkPlanText, kitExports as planKitExports } from "./check-plan.js";
 import { installedSkillDrift } from "./install-skills.js";
 import { appImageNameProblem } from "./lib/appimage-name.js";
+import { findServerCheckout, readPackage, siblingDirectories } from "./lib/checkouts.js";
 
 const KIT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const FAMILY = resolve(KIT, "..");
@@ -45,12 +46,15 @@ const FAMILY = resolve(KIT, "..");
 // FAMILY_<NAME>_DIR checks another checkout of an app — a branch in its own worktree before it's
 // merged (FAMILY_DOCGEN_DIR=../docgen-quasar).
 const APPS = [
-  { name: "JustWrite", dir: process.env.FAMILY_JUSTWRITE_DIR || join(FAMILY, "justwrite-app") },
-  { name: "JustVoice", dir: process.env.FAMILY_JUSTVOICE_DIR || join(FAMILY, "JustVioce") },
-  { name: "docgen", dir: process.env.FAMILY_DOCGEN_DIR || join(FAMILY, "just_ai_i18n_docgen") },
-  { name: "just-house-paint", dir: process.env.FAMILY_HOUSE_PAINT_DIR || join(FAMILY, "just-house-paint") },
-  { name: "just-direct", dir: process.env.FAMILY_DIRECT_DIR || join(FAMILY, "just-direct") },
-];
+  ["JustWrite", "FAMILY_JUSTWRITE_DIR", "justwrite-server"],
+  ["JustVoice", "FAMILY_JUSTVOICE_DIR", "justvoice-server"],
+  ["docgen", "FAMILY_DOCGEN_DIR", "just-ai-i18n-docgen-server"],
+  ["just-house-paint", "FAMILY_HOUSE_PAINT_DIR", "just-house-paint-server"],
+  ["just-direct", "FAMILY_DIRECT_DIR", "just-direct-server"],
+].map(([name, variable, pkg]) => ({
+  name,
+  dir: process.env[variable] || findServerCheckout(FAMILY, pkg) || join(FAMILY, name),
+}));
 
 /** The reference app (`template/`) — a complete family app since 2026-10-18, checked as a product
  * like the apps (app-structure §1: the template is "checked by the guard as a product", 2026-10-17). */
@@ -88,7 +92,7 @@ const fail = (app, msg) => problems.push(`${app.padEnd(10)} ${msg}`);
 const info = (app, msg) => infos.push(`${app.padEnd(10)} ${msg}`);
 
 // ── file walking ──────────────────────────────────────────────────────────────
-const SKIP = new Set(["node_modules", "dist", ".git", "__pycache__", ".venv", "build", "target", "e2e"]);
+const SKIP = new Set(["node_modules", "dist", ".git", "__pycache__", ".pytest_cache", ".venv", "build", "target", "e2e"]);
 
 function walk(dir, out = []) {
   if (!existsSync(dir)) return out;
@@ -538,10 +542,9 @@ function checkQuasar(app) {
     [/bundler:\s*['"]builder['"]/, "electron.bundler 'builder' — electron-builder (§Q.2)"],
     [/extendElectronPackageJson/, "electron.extendElectronPackageJson making the file: dependencies absolute (§Q.2)"],
     [/--install-links/, "electron.unPackagedInstallParams with --install-links (§Q.2)"],
-    [/\*\*\/data\/\*\*/, "the dev watcher ignoring **/data/** (§Q.8)"],
+    [/\bconfigureRendererVite\s*\(\s*viteConf\s*,/, "the shared renderer Vite defaults (§Q.8)"],
     [/delete\s+process\.env\.npm_config_allow_scripts/, "the npm_config_allow_scripts delete (§Q.6)"],
     // the licence files the installer carries (2026-11-06: no family app shipped any)
-    [/license:\s*\{\s*fileName:\s*['"]THIRD_PARTY_NOTICES\.md['"]/, "Vite's build.license writing THIRD_PARTY_NOTICES.md — the bundled packages' licences (§Q.2)"],
     [/from:\s*path\.join\(root,\s*['"]LICENSE['"]\)/, "the app's LICENSE in the installer (extraResources, §Q.2)"],
     [/from:\s*path\.join\(root,\s*['"]NOTICE\.md['"]\)/, "the app's NOTICE.md in the installer (extraResources, §Q.2)"],
     [/from:\s*path\.join\([^)]*['"]THIRD_PARTY_NOTICES\.md['"]\)/, "THIRD_PARTY_NOTICES.md in the installer (extraResources, §Q.2)"],
@@ -591,16 +594,9 @@ function checkQuasar(app) {
   if (!/framework:\s*\{[\s\S]*?plugins:\s*\[[^\]]*["']Notify["']/.test(qconf)) {
     fail(name, "quasar.config.js's framework.plugins doesn't list 'Notify' — the kit's pushToast() runs on it (§Q.4)");
   }
-  // The kit's controls import Quasar by bare name from the kit's own folder, which has no
-  // node_modules: one copy of Quasar comes from the app's, as for the kit's other peers.
-  for (const rel of ["quasar.config.js", "vitest.config.js"]) {
-    // the spread of Vite's own list (`...(viteConf.resolve.dedupe || [])`) is dropped first — its
-    // `[]` would end the match before the app's list
-    const text = (read(rel) || "").replace(/\.\.\.\([^)]*\)/g, "");
-    const list = text.match(/dedupe\s*(?:=|:)\s*\[([\s\S]*?)\]/);
-    if (list && !/["']quasar["']/.test(list[1])) {
-      fail(name, `${rel}'s resolve.dedupe has no "quasar" — the kit's controls would load a second Quasar (§Q.4)`);
-    }
+  // The build and unit tests must resolve the same peers from the app's own node_modules.
+  if (!/\brendererUnitTestConfig\s*\(\s*\{/.test(read("vitest.config.js") || "")) {
+    fail(name, "vitest.config.js does not use the shared renderer unit test config (§Q.4)");
   }
   const gi = read(".gitignore") || "";
   if (!/^\/?data\/?\s*$/m.test(gi)) fail(name, ".gitignore does not ignore data/ — the dev data folder is never committed (§Q.8)");
@@ -757,7 +753,7 @@ const RETIRED_TEXT = new Set([".js", ".mjs", ".cjs", ".vue", ".py", ".md", ".rs"
 // "release" = electron-builder's output (build output, like dist/ and target/). The repo
 // root's "data" = the dev data folder (§Q.8, gitignored in every app): user data and
 // downloaded models, never a repo reference — skipped at the root only.
-const RETIRED_DIR_SKIP = new Set(["node_modules", "dist", ".git", "__pycache__", ".venv",
+const RETIRED_DIR_SKIP = new Set(["node_modules", "dist", ".git", "__pycache__", ".pytest_cache", ".venv",
   "build", "target", "samples", "coverage", "models", "release"]);
 
 function walkRetired(dir, out = [], root = dir) {
@@ -1650,13 +1646,14 @@ const ESM_KNOWN = new Map([
     "server/src/engines/leftovers.js",
   ])],
 ]);
-const ESM_SKIP = new Set(["node_modules", "dist", ".git", "build", "out", ".quasar", "android", "ios", "www", "coverage", "target", ".venv", "__pycache__", "data"]);
-function walkAll(dir, out = []) {
+const ESM_SKIP = new Set(["node_modules", "dist", ".git", "build", "out", ".quasar", "android", "ios", "www", "coverage", "target", ".venv", ".pytest_cache", "__pycache__", "data"]);
+function walkAll(dir, out = [], root = dir) {
   if (!existsSync(dir)) return out;
   for (const entry of readdirSync(dir)) {
     if (ESM_SKIP.has(entry)) continue;
+    if (dir === root && entry.startsWith("data-old-")) continue;
     const full = join(dir, entry);
-    if (statSync(full).isDirectory()) walkAll(full, out);
+    if (statSync(full).isDirectory()) walkAll(full, out, root);
     else out.push(full);
   }
   return out;
@@ -1730,12 +1727,11 @@ function checkNoAutoBuilds(name, dir) {
 // and names its app and itself in package.json `justSite` { appRepo, siteRepo }; its workflows build nothing by
 // themselves (check 25). A site not cloned here is skipped. JustWrite's and docgen's sites from before the rule are
 // listed (WEBSITE_KNOWN) until their sessions adopt the files.
-const WEBSITES = [
-  { name: "JustWrite website", dir: join(FAMILY, "justwrite-website") },
-  { name: "just-house-paint website", dir: join(FAMILY, "just-house-paint-website") },
-  { name: "docgen website", dir: join(FAMILY, "just-ai-i18n-docgen-website") },
-];
-const WEBSITE_FILES = ["scripts/sync-docs.js", "scripts/deploy.js", ".github/workflows/deploy.yml"];
+const WEBSITES = siblingDirectories(FAMILY).flatMap((dir) => {
+  const pkg = readPackage(dir);
+  return pkg?.justSite ? [{ name: pkg.name, dir }] : [];
+});
+const WEBSITE_FILES = ["scripts/sync-docs.js", "scripts/deploy.js", ".github/workflows/deploy.yml", "src/components/FamilyHeader.astro"];
 // every site has adopted them (justwrite-website 6aa7f99, docgen's site 8cd783f, house-paint's 09d7900); a site listed
 // here is printed, not failed, until its session copies a change
 const WEBSITE_KNOWN = new Set();

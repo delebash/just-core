@@ -39,6 +39,7 @@ body {
   background: var(--accent); color: var(--on-accent);
   font-size: max(var(--text-floor, 0px), 10px); font-weight: 700;
 }
+img.brand-mark { object-fit: contain; background: none; }
 .brand-name { font-size: var(--fs-small, 12.5px); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .shell__links { display: flex; flex-direction: column; gap: 2px; }
 /* the nav rows are Quasar's QItem links */
